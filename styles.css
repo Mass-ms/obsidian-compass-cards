@@ -272,3 +272,32 @@
 
 /* Page previews normally sit below modals; lift them while the overlay is open. */
 body:has(.compass-cards-modal) .popover.hover-popover { z-index: calc(var(--layer-modal) + 1); }
+
+/* Inline fields: (key:: value) shows just the value, [key:: value] shows key and value (ported from the ExcaliBrain fork). */
+.compass-inline-field {
+  display: inline;
+}
+
+.compass-inline-field-key {
+  padding-left: 8px;
+  padding-right: 8px;
+  font-family: var(--font-monospace);
+  font-size: 0.95em;
+  background-color: var(--background-primary-alt);
+  color: var(--text-normal);
+  border-radius: 4px 0 0 4px;
+}
+
+.compass-inline-field-value {
+  padding-left: 8px;
+  padding-right: 8px;
+  font-family: var(--font-monospace);
+  font-size: 0.95em;
+  background-color: var(--background-secondary-alt);
+  color: var(--text-normal);
+  border-radius: 0 4px 4px 0;
+}
+
+.compass-inline-field-standalone-value {
+  display: inline;
+}

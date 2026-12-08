@@ -1,5 +1,6 @@
 import { App, CachedMetadata, Editor, EditorPosition, EventRef, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, parseInfoLinks, refileLink } from "./fields";
+import { registerInlineFieldRendering } from "./inline-fields";
 
 /** Direction groups plus "情報" (sources), "リンク" (plain links and backlinks that carry no field) and "タグ". */
 type Group = Direction | "情報" | "リンク" | "タグ";
@@ -48,6 +49,8 @@ export default class CompassCardsPlugin extends Plugin {
         });
         // Ctrl+hover over a card shows the core page preview (togglable in Settings → Page preview).
         this.registerHoverLinkSource(HOVER_SOURCE, { display: "Compass Cards", defaultMod: true });
+        // Dataview draws `(key:: value)` itself, so ours would only double it up.
+        if (!(this.app as unknown as { plugins: { enabledPlugins: Set<string> } }).plugins.enabledPlugins.has("dataview")) registerInlineFieldRendering(this);
         const suggest = new DirectionSuggest(this.app);
         this.registerEditorSuggest(suggest);
         // Only the first suggester that triggers is shown, and Various Complements triggers on any token (e.g. right
