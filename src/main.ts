@@ -565,12 +565,13 @@ const FIELD_HINTS: [string, string][] = [
 /**
  * Typing `:::` offers the direction fields (filter by typing more, e.g. `:::抽象`).
  * At the start of a line it inserts `北:: [[]]`, mid-sentence `(北::[[]])`, leaving the cursor inside the link.
+ * Typed right after a link (`[[X]]:::`), it wraps that link instead: `(北::[[X]])`, cursor after it.
  */
 class DirectionSuggest extends EditorSuggest<[string, string]> {
     onTrigger(cursor: EditorPosition, editor: Editor): EditorSuggestTriggerInfo | null {
-        const m = editor.getLine(cursor.line).slice(0, cursor.ch).match(/:::(\S*)$/);
+        const m = editor.getLine(cursor.line).slice(0, cursor.ch).match(/(\[\[[^[\]]+\]\])?:::(\S*)$/);
         if (!m) return null;
-        return { start: { line: cursor.line, ch: cursor.ch - m[0].length }, end: cursor, query: m[1] };
+        return { start: { line: cursor.line, ch: cursor.ch - m[0].length }, end: cursor, query: m[2] };
     }
 
     getSuggestions(ctx: EditorSuggestContext) {
@@ -585,9 +586,11 @@ class DirectionSuggest extends EditorSuggest<[string, string]> {
     selectSuggestion([name]: [string, string]) {
         const ctx = this.context;
         if (!ctx) return;
+        const link = ctx.editor.getRange(ctx.start, ctx.end).match(/^\[\[[^[\]]+\]\]/)?.[0];
         const atLineStart = ctx.editor.getLine(ctx.start.line).slice(0, ctx.start.ch).trim() === "";
-        const text = atLineStart ? `${name}:: [[]]` : `(${name}::[[]])`;
+        const inner = link ?? "[[]]";
+        const text = atLineStart ? `${name}:: ${inner}` : `(${name}::${inner})`;
         ctx.editor.replaceRange(text, ctx.start, ctx.end);
-        ctx.editor.setCursor({ line: ctx.start.line, ch: ctx.start.ch + text.indexOf("[[") + 2 });
+        ctx.editor.setCursor({ line: ctx.start.line, ch: ctx.start.ch + (link ? text.length : text.indexOf("[[") + 2) });
     }
 }
