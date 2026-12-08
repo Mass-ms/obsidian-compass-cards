@@ -13,7 +13,7 @@ const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", �
 type Unresolved = { unresolved: string };
 type Node = TFile | string | Unresolved;
 const nodeKey = (n: Node) => (typeof n === "string" ? `tag:${n.toLowerCase()}` : n instanceof TFile ? n.path : `unresolved:${n.unresolved.toLowerCase()}`);
-// shortcut: a tag's compass shows only its most recently modified notes, without thumbnails; raise if that hides too much.
+// shortcut: a tag's compass shows only its 100 most recently modified notes; raise if that hides too much.
 const TAG_NOTE_LIMIT = 100;
 
 // Paths run from the center outward; arrows follow the flow 北→南 (abstract→concrete) and 西→東 (premise→application).
@@ -262,7 +262,7 @@ class CompassModal extends Modal implements HoverParent {
             const body = group.createDiv({ cls: "compass-area-body" });
             const hop1 = body.createDiv({ cls: "compass-cards" });
             for (const n of nodes) {
-                n.el = await this.card(hop1, n.node, false, area, typeof this.center !== "string");
+                n.el = await this.card(hop1, n.node, false, area);
                 edges.push({ from: centerCard, to: n.el, area, shape: "compass" });
             }
             if (!kids.length) continue;
@@ -327,7 +327,7 @@ class CompassModal extends Modal implements HoverParent {
         for (const p of ring1) {
             const sector = (2 * Math.PI * weight(p)) / total;
             const a = cursor + sector / 2;
-            p.el = await this.card(root, p.node, false, p.area, !twoHop && typeof this.center !== "string");
+            p.el = await this.card(root, p.node, false, p.area, !twoHop);
             p.el.addClass("is-ring1");
             if (twoHop) placeLabel(p.el, r1, a, w1);
             else place(p.el, r1, a);
