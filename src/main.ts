@@ -207,24 +207,39 @@ class CompassModal extends Modal {
         const ring2 = [...children.values()].flat();
 
         // Each inner node gets an angular sector sized by its children, so children sit beside their parent.
-        // The base share (the average child count) keeps sectors from getting so narrow that inner cards collide.
+        // The base share (the average child count) keeps sectors from getting too narrow for the inner card.
         const base = Math.max(1, ring2.length / Math.max(1, ring1.length));
         const weight = (p: RingNode) => (children.get(p)?.length ?? 0) + base;
         const total = ring1.reduce((sum, p) => sum + weight(p), 0) || 1;
         const minSector = (2 * Math.PI * Math.min(...ring1.map(weight), total)) / total;
-        const w1 = 150, w2 = 110; // card widths, matching .is-ring1 / .is-ring2
-        const r1 = Math.max(260, (w1 + 60) / minSector); // +60: thumbnail cards are taller than wide
-        const r2 = Math.max(r1 + 300, (ring2.length * (w2 + 14)) / (2 * Math.PI));
-        const size = 2 * ((ring2.length ? r2 + 90 : r1) + 160);
+
+        // One hop: upright thumbnail cards. Two hops: one-line labels rotated to point outward, like a radial tree,
+        // so each needs only a line height of arc instead of a card width and the rings stay small enough to read.
+        const w1 = 150, w2 = 140, line = 30;
+        const r1 = twoHop ? Math.max(160, line / minSector) : Math.max(260, (w1 + 60) / minSector); // inner edge of ring 1
+        const r2 = Math.max(r1 + w1 + 70, (ring2.length * line) / (2 * Math.PI)); // inner edge of ring 2
+        const size = 2 * ((twoHop ? r2 + w2 : r1 + 80) + 80);
 
         const root = this.newRoot("compass-radial");
         root.style.width = root.style.height = `${size}px`;
-        for (const r of ring2.length ? [r1, r2] : [r1]) {
+        for (const r of twoHop ? [r1, r2] : [r1]) {
             root.createDiv({ cls: "compass-ring", attr: { style: `width:${2 * r}px;height:${2 * r}px` } });
         }
         const place = (el: HTMLElement, r: number, a: number) => {
             el.style.left = `${size / 2 + r * Math.cos(a)}px`;
             el.style.top = `${size / 2 + r * Math.sin(a)}px`;
+        };
+        /** Put a label with its inner end at radius `r`, rotated along the radius; left-half labels are flipped to stay upright. */
+        const placeLabel = (el: HTMLElement, r: number, a: number, width: number) => {
+            el.addClass("is-label");
+            el.style.width = `${width}px`;
+            place(el, r + width / 2, a);
+            const flip = Math.cos(a) < 0;
+            const rot = (a * 180) / Math.PI + (flip ? 180 : 0);
+            el.toggleClass("is-flipped", flip);
+            el.style.transform = `translate(-50%, -50%) rotate(${rot}deg)`;
+            el.dataset.angle = String(a);
+            el.dataset.rot = String(rot);
         };
         const centerCard = await this.card(root, this.center, true);
         place(centerCard, 0, 0);
@@ -233,17 +248,18 @@ class CompassModal extends Modal {
         let cursor = -Math.PI / 2;
         for (const p of ring1) {
             const sector = (2 * Math.PI * weight(p)) / total;
+            const a = cursor + sector / 2;
             p.el = await this.card(root, p.file, false, p.area, !twoHop);
             p.el.addClass("is-ring1");
-            place(p.el, r1, cursor + sector / 2);
+            if (twoHop) placeLabel(p.el, r1, a, w1);
+            else place(p.el, r1, a);
             edges.push({ from: centerCard, to: p.el, area: p.area, shape: "straight" });
             const kids = children.get(p) ?? [];
             for (let i = 0; i < kids.length; i++) {
                 const c = kids[i];
                 c.el = await this.card(root, c.file, false, c.area, false);
                 c.el.addClass("is-ring2", "is-small");
-                // Alternate two radii so neighbours in a crowded fan don't overlap.
-                place(c.el, r2 + (i % 2) * 90, cursor + (sector * (i + 1)) / (kids.length + 1));
+                placeLabel(c.el, r2, cursor + (sector * (i + 1)) / (kids.length + 1), w2);
                 edges.push({ from: p.el, to: c.el, area: c.area, shape: "straight" });
             }
             cursor += sector;
@@ -407,16 +423,31 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
     });
     root.querySelectorAll<HTMLElement>(".compass-card").forEach((el) => {
         const cls = el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card";
-        outlines.createSvg("path", { cls, attr: { d: roughRect(rng(hash(el.dataset.path ?? "")), box(el), 2) } });
+        const j = rng(hash(el.dataset.path ?? ""));
+        if (el.dataset.rot === undefined) {
+            outlines.createSvg("path", { cls, attr: { d: roughRect(j, box(el), 2) } });
+            return;
+        }
+        // Rotated label: outline its unrotated layout box around the shared center, then rotate the path the same way.
+        const { cx, cy } = box(el);
+        const w = el.offsetWidth / 2, h = el.offsetHeight / 2;
+        const unrotated = { l: cx - w, r: cx + w, t: cy - h, b: cy + h, cx, cy };
+        outlines.createSvg("path", { cls, attr: { d: roughRect(j, unrotated, 1), transform: `rotate(${el.dataset.rot} ${cx} ${cy})` } });
     });
+
+    /** For a rotated label, the midpoint of its inner (toward the center) or outer end. */
+    const labelEnd = (el: HTMLElement, b: Box, outer: boolean): [number, number] => {
+        const a = Number(el.dataset.angle), d = (el.offsetWidth / 2) * (outer ? 1 : -1);
+        return [b.cx + d * Math.cos(a), b.cy + d * Math.sin(a)];
+    };
 
     for (const { from, to, area, shape } of edges) {
         const c = box(from);
         const t = box(to);
         let p: number[];
         if (shape === "straight") {
-            const [x1, y1] = edgePoint(c, t.cx, t.cy);
-            const [x2, y2] = edgePoint(t, c.cx, c.cy);
+            const [x1, y1] = from.dataset.angle !== undefined ? labelEnd(from, c, true) : edgePoint(c, t.cx, t.cy);
+            const [x2, y2] = to.dataset.angle !== undefined ? labelEnd(to, t, false) : edgePoint(t, c.cx, c.cy);
             p = [x1, y1, x1 + (x2 - x1) / 3, y1 + (y2 - y1) / 3, x1 + (2 * (x2 - x1)) / 3, y1 + (2 * (y2 - y1)) / 3, x2, y2];
         } else if (area === "west" || area === "east") {
             const [x1, x2] = area === "west" ? [c.l, t.r] : [c.r, t.l];

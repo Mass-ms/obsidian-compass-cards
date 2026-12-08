@@ -204,3 +204,13 @@
     grid-template-columns: repeat(var(--cols), 110px);
     gap: 10px;
 }
+
+/* Two-hop ring labels: one line, rotated outward in code; flipped (left-half) labels read toward the center. */
+.compass-radial .compass-card.is-label { padding: 4px 8px; }
+.compass-card.is-label .compass-card-title {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.compass-card.is-label.is-flipped { text-align: right; }
