@@ -37,13 +37,18 @@
 
 .compass-link {
     fill: none;
+    stroke: currentColor;
     stroke-width: 1.5;
     opacity: 0.8;
 }
-.compass-link-north, .compass-link-south { stroke: var(--color-green); }
-.compass-link-west, .compass-link-east { stroke: var(--color-blue); }
-.compass-link-contrast { stroke: var(--color-red); }
-.compass-link-similar { stroke: var(--color-purple); }
+.compass-arrow {
+    fill: currentColor;
+    stroke: none;
+}
+.compass-link-north, .compass-link-south { color: var(--color-green); }
+.compass-link-west, .compass-link-east { color: var(--color-blue); }
+.compass-link-contrast { color: var(--color-red); }
+.compass-link-similar { color: var(--color-purple); }
 
 .compass-area {
     position: relative;

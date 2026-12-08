@@ -3,6 +3,10 @@ import { DIRECTIONS, Direction, INVERSE, firstImageRef, parseDirectionFields } f
 
 const AREA: Record<Direction, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar" };
 
+// Paths run from the center outward; arrows follow the flow 北→南 (abstract→concrete) and 西→東 (premise→application).
+// 対/類 are symmetric, so they get no arrow.
+const ARROW_END: Record<string, "marker-start" | "marker-end"> = { north: "marker-start", west: "marker-start", south: "marker-end", east: "marker-end" };
+
 export default class CompassCardsPlugin extends Plugin {
     async onload() {
         this.addCommand({
@@ -113,6 +117,13 @@ async function imageSrc(app: App, file: TFile): Promise<string | undefined> {
 /** Curves from the center card to every other card, leaving the side that faces it. */
 function drawLinks(svg: SVGSVGElement, grid: HTMLElement, centerCard: HTMLElement) {
     svg.empty();
+    const defs = svg.createSvg("defs");
+    for (const area of Object.keys(ARROW_END)) {
+        const marker = defs.createSvg("marker", {
+            attr: { id: `compass-arrow-${area}`, viewBox: "0 0 10 10", refX: "10", refY: "5", markerWidth: "6", markerHeight: "6", orient: "auto-start-reverse" },
+        });
+        marker.createSvg("path", { cls: ["compass-arrow", `compass-link-${area}`], attr: { d: "M 0 0 L 10 5 L 0 10 z" } });
+    }
     const g = grid.getBoundingClientRect();
     svg.setAttribute("width", String(grid.scrollWidth));
     svg.setAttribute("height", String(grid.scrollHeight));
@@ -134,6 +145,8 @@ function drawLinks(svg: SVGSVGElement, grid: HTMLElement, centerCard: HTMLElemen
             const my = (y1 + y2) / 2;
             d = `M ${c.cx} ${y1} C ${c.cx} ${my}, ${t.cx} ${my}, ${t.cx} ${y2}`;
         }
-        svg.createSvg("path", { cls: ["compass-link", `compass-link-${area}`], attr: { d } });
+        const attr: Record<string, string> = { d };
+        if (ARROW_END[area]) attr[ARROW_END[area]] = `url(#compass-arrow-${area})`;
+        svg.createSvg("path", { cls: ["compass-link", `compass-link-${area}`], attr });
     });
 }
