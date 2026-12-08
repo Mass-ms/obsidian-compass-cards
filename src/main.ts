@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
+import { App, CachedMetadata, Editor, EditorPosition, EventRef, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, parseInfoLinks, refileLink } from "./fields";
 
 /** Direction groups plus "情報" (sources), "リンク" (plain links and backlinks that carry no field) and "タグ". */
@@ -156,6 +156,10 @@ class CompassView extends ItemView {
 class CompassBoard implements HoverParent {
     hoverPopover: HoverPopover | null = null;
     private canvasObserver: ResizeObserver | null = null;
+    // Redraw after a save that could change what is shown (see affects).
+    private changedRef: EventRef | null = null;
+    private refreshTimer = 0;
+    private shown = new Set<string>();
     private resizeObserver: ResizeObserver | null = null;
     private grid: HTMLElement | null = null;
     private view = { x: 0, y: 0, k: 1 };
@@ -221,12 +225,28 @@ class CompassBoard implements HoverParent {
         // A sidebar can be resized, or hidden (zero size) when the cards are laid out; fit again when it changes.
         this.canvasObserver = new ResizeObserver(() => this.fit());
         this.canvasObserver.observe(this.canvasEl);
+        this.changedRef = this.app.metadataCache.on("changed", (file, _data, cache) => {
+            if (!this.affects(file, cache)) return;
+            // One save can re-index several notes (e.g. a relation set on both sides); redraw once, keeping the pan/zoom.
+            window.clearTimeout(this.refreshTimer);
+            this.refreshTimer = window.setTimeout(() => void this.render(true), 300);
+        });
         void this.render();
     }
 
     destroy() {
         this.resizeObserver?.disconnect();
         this.canvasObserver?.disconnect();
+        if (this.changedRef) this.app.metadataCache.offref(this.changedRef);
+        window.clearTimeout(this.refreshTimer);
+    }
+
+    /** A saved note matters if it is on the board, or now links to the center (a new backlink may carry a field). */
+    private affects(file: TFile, cache: CachedMetadata) {
+        if (this.shown.has(file.path)) return true;
+        const center = this.center;
+        if (!(center instanceof TFile)) return false;
+        return [...(cache.links ?? []), ...(cache.frontmatterLinks ?? [])].some((l) => this.app.metadataCache.getFirstLinkpathDest(getLinkpath(l.link), file.path) === center);
     }
 
     /** Make `node` the center unless it already is (the sidebar calls this whenever a note is opened). */
@@ -234,14 +254,14 @@ class CompassBoard implements HoverParent {
         if (nodeKey(node) !== nodeKey(this.center)) this.go(node);
     }
 
-    /** Zoom to fit (never above 100%), centered. */
-    private fit() {
+    /** Zoom to fit (never above 100%), centered; with `keepView`, only update what double-click returns to. */
+    private fit(keepView = false) {
         const root = this.grid;
         const vw = this.canvasEl.clientWidth, vh = this.canvasEl.clientHeight;
         if (!root || !vw || !vh) return;
         const k = Math.min(1, vw / root.offsetWidth, vh / root.offsetHeight);
         this.homeView = { x: (vw - root.offsetWidth * k) / 2, y: (vh - root.offsetHeight * k) / 2, k };
-        this.view = { ...this.homeView };
+        if (!keepView) this.view = { ...this.homeView };
         this.applyView();
     }
 
@@ -284,7 +304,7 @@ class CompassBoard implements HoverParent {
         this.grid?.style.setProperty("transform", `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.k})`);
     }
 
-    private async render() {
+    private async render(keepView = false) {
         this.modeButtons.forEach((b, m) => b.toggleClass("is-active", m === this.mode));
         if (this.backButton) this.backButton.disabled = this.historyIndex === 0;
         if (this.forwardButton) this.forwardButton.disabled = this.historyIndex >= this.history.length - 1;
@@ -296,7 +316,7 @@ class CompassBoard implements HoverParent {
         const links = root.createSvg("svg", { cls: "compass-links" });
         const outlines = root.createSvg("svg", { cls: "compass-outlines" });
 
-        this.fit();
+        this.fit(keepView);
 
         // Images load after layout and shift the cards, so redraw whenever the root changes size.
         // Several images often finish in the same frame; draw once for all of them.
@@ -316,6 +336,7 @@ class CompassBoard implements HoverParent {
     private newRoot(cls: string) {
         this.resizeObserver?.disconnect();
         this.canvasEl.empty();
+        this.shown.clear();
         this.grid = this.canvasEl.createDiv({ cls });
         return this.grid;
     }
@@ -454,6 +475,7 @@ class CompassBoard implements HoverParent {
     private async card(parent: HTMLElement, node: Node, isCenter: boolean, area = "center", thumbnail = true) {
         const file = node instanceof TFile ? node : undefined;
         const kind = typeof node === "string" ? " is-tag" : file ? "" : " is-unresolved";
+        this.shown.add(nodeKey(node));
         const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}${kind}`, attr: { "data-area": area, "data-path": nodeKey(node) } });
         // lang=ja lets word-break: auto-phrase wrap Japanese titles at phrase boundaries instead of mid-word.
         const title = el.createDiv({ cls: "compass-card-title", attr: { lang: "ja" }, text: typeof node === "string" ? node : (file?.basename ?? (node as Unresolved).unresolved) });

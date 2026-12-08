@@ -31,6 +31,8 @@ An Obsidian plugin that shows the notes linked through direction fields (北/南
 
 コマンド「Open compass view in sidebar」では右のサイドバーにタブとして開く．サイドバーでは開いているノートが変わると中心もそれに合わせて変わり，中心のカードを押してもサイドバーは閉じない．
 
+オーバーレイでもサイドバーでも，表示中のノートや中心へリンクするノートが保存されると，拡大・位置はそのままで描き直す．
+
 | 操作 | 動き |
 |---|---|
 | カードをクリック | そのノートを中心にする |
