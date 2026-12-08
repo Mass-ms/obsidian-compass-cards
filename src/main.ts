@@ -27,12 +27,17 @@ export default class CompassCardsPlugin extends Plugin {
     }
 }
 
-type Mode = "compass" | "radial" | "twohop";
-const MODES: [Mode, string][] = [["compass", "方角"], ["radial", "同心円"], ["twohop", "2ホップ"]];
+type Mode = "compass" | "radial";
+const MODES: [Mode, string][] = [["compass", "方角"], ["radial", "同心円"]];
+// Remembered across openings (reset when the plugin reloads).
 let lastMode: Mode = "compass";
+let lastTwoHop = false;
 
-/** A link to draw: from a card to a related card; `area` is the relation of `to` as seen from `from`. */
-type Edge = { from: HTMLElement; to: HTMLElement; area: string };
+/**
+ * A link to draw: from a card to a related card; `area` is the relation of `to` as seen from `from`.
+ * "compass" links leave the side of `from` that faces the area; "straight" links run between card edges.
+ */
+type Edge = { from: HTMLElement; to: HTMLElement; area: string; shape: "compass" | "straight" };
 type RingNode = { file: TFile; area: string; parent?: RingNode; el?: HTMLElement };
 
 class CompassModal extends Modal {
@@ -41,7 +46,9 @@ class CompassModal extends Modal {
     private view = { x: 0, y: 0, k: 1 };
     private homeView = { x: 0, y: 0, k: 1 };
     private mode: Mode = lastMode;
+    private twoHop = lastTwoHop;
     private modeButtons = new Map<Mode, HTMLElement>();
+    private twoHopButton: HTMLElement | null = null;
 
     constructor(app: App, private center: TFile) {
         super(app);
@@ -58,6 +65,12 @@ class CompassModal extends Modal {
             };
             this.modeButtons.set(mode, b);
         }
+        bar.createDiv({ cls: "compass-modes-sep" });
+        this.twoHopButton = bar.createEl("button", { text: "2ホップ" });
+        this.twoHopButton.onclick = () => {
+            this.twoHop = lastTwoHop = !this.twoHop;
+            void this.render();
+        };
         this.enablePanZoom(this.contentEl);
         void this.render();
     }
@@ -107,24 +120,20 @@ class CompassModal extends Modal {
 
     private async render() {
         this.modeButtons.forEach((b, m) => b.toggleClass("is-active", m === this.mode));
-        const built = this.mode === "compass" ? await this.buildCompass() : await this.buildRadial(this.mode === "twohop");
-        const { root, edges, straight } = built;
+        this.twoHopButton?.toggleClass("is-active", this.twoHop);
+        const { root, edges } = this.mode === "compass" ? await this.buildCompass() : await this.buildRadial();
         const links = root.createSvg("svg", { cls: "compass-links" });
         const outlines = root.createSvg("svg", { cls: "compass-outlines" });
 
-        // Compass starts at the top-left at 100%; ring views start zoomed to fit.
-        if (this.mode === "compass") {
-            this.homeView = { x: 0, y: 0, k: 1 };
-        } else {
-            const vw = this.contentEl.clientWidth, vh = this.contentEl.clientHeight;
-            const k = Math.min(1, vw / root.offsetWidth, vh / root.offsetHeight);
-            this.homeView = { x: (vw - root.offsetWidth * k) / 2, y: (vh - root.offsetHeight * k) / 2, k };
-        }
+        // Start zoomed to fit (never above 100%), centered.
+        const vw = this.contentEl.clientWidth, vh = this.contentEl.clientHeight;
+        const k = Math.min(1, vw / root.offsetWidth, vh / root.offsetHeight);
+        this.homeView = { x: (vw - root.offsetWidth * k) / 2, y: (vh - root.offsetHeight * k) / 2, k };
         this.view = { ...this.homeView };
         this.applyView();
 
         // Images load after layout and shift the cards, so redraw whenever the root changes size.
-        const redraw = () => requestAnimationFrame(() => drawSketch(links, outlines, root, edges, straight));
+        const redraw = () => requestAnimationFrame(() => drawSketch(links, outlines, root, edges));
         this.resizeObserver = new ResizeObserver(redraw);
         this.resizeObserver.observe(root);
         root.querySelectorAll("img").forEach((img) => img.addEventListener("load", redraw));
@@ -138,26 +147,10 @@ class CompassModal extends Modal {
         return this.grid;
     }
 
-    private async buildCompass() {
-        const n = await neighbours(this.app, this.center);
-        const root = this.newRoot("compass-grid");
-        const centerCard = await this.card(root.createDiv({ cls: "compass-area compass-center" }), this.center, true);
-        const edges: Edge[] = [];
-        for (const dir of DIRECTIONS) {
-            const files = n.get(dir) ?? [];
-            if (!files.length) continue;
-            const area = root.createDiv({ cls: `compass-area compass-${AREA[dir]}` });
-            area.createDiv({ cls: "compass-label", text: `${dir} · ${files.length}` });
-            const list = area.createDiv({ cls: "compass-cards" });
-            for (const f of files) edges.push({ from: centerCard, to: await this.card(list, f, false, AREA[dir]), area: AREA[dir] });
-        }
-        return { root, edges, straight: false };
-    }
-
-    /** Center with direct neighbours on a ring; with `twoHop`, their neighbours on an outer ring next to their parent. */
-    private async buildRadial(twoHop: boolean) {
+    /** Direct neighbours of the center and, in two-hop mode, each one's own new neighbours (first parent wins). */
+    private async collect() {
         const seen = new Set([this.center.path]);
-        const collect = async (file: TFile, parent?: RingNode) => {
+        const around = async (file: TFile, parent?: RingNode) => {
             const out: RingNode[] = [];
             const n = await neighbours(this.app, file);
             for (const dir of DIRECTIONS) {
@@ -169,9 +162,48 @@ class CompassModal extends Modal {
             }
             return out;
         };
-        const ring1 = await collect(this.center);
+        const ring1 = await around(this.center);
         const children = new Map<RingNode, RingNode[]>();
-        if (twoHop) for (const p of ring1) children.set(p, await collect(p.file, p));
+        if (this.twoHop) for (const p of ring1) children.set(p, await around(p.file, p));
+        return { ring1, children };
+    }
+
+    /** Direction groups around the center; in two-hop mode each group grows outward with its second-hop cards. */
+    private async buildCompass() {
+        const { ring1, children } = await this.collect();
+        const root = this.newRoot("compass-grid");
+        const centerCard = await this.card(root.createDiv({ cls: "compass-area compass-center" }), this.center, true);
+        const edges: Edge[] = [];
+        for (const dir of DIRECTIONS) {
+            const area = AREA[dir];
+            const nodes = ring1.filter((n) => n.area === area);
+            if (!nodes.length) continue;
+            const kids = nodes.flatMap((n) => children.get(n) ?? []);
+            const group = root.createDiv({ cls: `compass-area compass-${area}` });
+            group.createDiv({ cls: "compass-label", text: kids.length ? `${dir} · ${nodes.length} + ${kids.length}` : `${dir} · ${nodes.length}` });
+            const body = group.createDiv({ cls: "compass-area-body" });
+            const hop1 = body.createDiv({ cls: "compass-cards" });
+            for (const n of nodes) {
+                n.el = await this.card(hop1, n.file, false, area);
+                edges.push({ from: centerCard, to: n.el, area, shape: "compass" });
+            }
+            if (!kids.length) continue;
+            // Side groups stack second-hop cards in columns of up to 10; top/bottom groups in rows of up to 8.
+            const cols = area === "west" || area === "east" ? Math.ceil(kids.length / 10) : Math.min(8, kids.length);
+            const hop2 = body.createDiv({ cls: "compass-hop2", attr: { style: `--cols: ${cols}` } });
+            for (const c of kids) {
+                c.el = await this.card(hop2, c.file, false, c.area, false);
+                c.el.addClass("is-small");
+                edges.push({ from: c.parent!.el!, to: c.el, area: c.area, shape: "straight" });
+            }
+        }
+        return { root, edges };
+    }
+
+    /** Center with direct neighbours on a ring; in two-hop mode, their neighbours on an outer ring next to their parent. */
+    private async buildRadial() {
+        const twoHop = this.twoHop;
+        const { ring1, children } = await this.collect();
         const ring2 = [...children.values()].flat();
 
         // Each inner node gets an angular sector sized by its children, so children sit beside their parent.
@@ -204,19 +236,19 @@ class CompassModal extends Modal {
             p.el = await this.card(root, p.file, false, p.area, !twoHop);
             p.el.addClass("is-ring1");
             place(p.el, r1, cursor + sector / 2);
-            edges.push({ from: centerCard, to: p.el, area: p.area });
+            edges.push({ from: centerCard, to: p.el, area: p.area, shape: "straight" });
             const kids = children.get(p) ?? [];
             for (let i = 0; i < kids.length; i++) {
                 const c = kids[i];
                 c.el = await this.card(root, c.file, false, c.area, false);
-                c.el.addClass("is-ring2");
+                c.el.addClass("is-ring2", "is-small");
                 // Alternate two radii so neighbours in a crowded fan don't overlap.
                 place(c.el, r2 + (i % 2) * 90, cursor + (sector * (i + 1)) / (kids.length + 1));
-                edges.push({ from: p.el, to: c.el, area: c.area });
+                edges.push({ from: p.el, to: c.el, area: c.area, shape: "straight" });
             }
             cursor += sector;
         }
-        return { root, edges, straight: true };
+        return { root, edges };
     }
 
     private async card(parent: HTMLElement, file: TFile, isCenter: boolean, area = "center", thumbnail = true) {
@@ -346,10 +378,9 @@ type Box = { l: number; r: number; t: number; b: number; cx: number; cy: number 
 
 /**
  * Excalidraw-style sketch: hand-drawn links behind the cards and wobbly outlines around cards and groups above them.
- * Compass links leave the side of the center that faces the card; ring-view links run straight between card edges.
  * Jitter is seeded per note so redraws don't shimmer.
  */
-function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLElement, edges: Edge[], straight: boolean) {
+function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLElement, edges: Edge[]) {
     links.empty();
     outlines.empty();
     const defs = links.createSvg("defs");
@@ -379,11 +410,11 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
         outlines.createSvg("path", { cls, attr: { d: roughRect(rng(hash(el.dataset.path ?? "")), box(el), 2) } });
     });
 
-    for (const { from, to, area } of edges) {
+    for (const { from, to, area, shape } of edges) {
         const c = box(from);
         const t = box(to);
         let p: number[];
-        if (straight) {
+        if (shape === "straight") {
             const [x1, y1] = edgePoint(c, t.cx, t.cy);
             const [x2, y2] = edgePoint(t, c.cx, c.cy);
             p = [x1, y1, x1 + (x2 - x1) / 3, y1 + (y2 - y1) / 3, x1 + (2 * (x2 - x1)) / 3, y1 + (2 * (y2 - y1)) / 3, x2, y2];

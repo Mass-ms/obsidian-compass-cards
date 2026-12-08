@@ -29,6 +29,8 @@
     align-items: center;
     justify-items: center;
     box-sizing: border-box;
+    width: max-content; /* grows with two-hop groups instead of overflowing; pan/zoom handles the size */
+    min-width: 100%;
     min-height: 100%;
     padding: 24px;
     transform-origin: 0 0;
@@ -169,8 +171,10 @@
     transform: translate(-50%, -50%);
 }
 .compass-radial .compass-card.is-ring1 { width: 150px; }
-.compass-radial .compass-card.is-ring2 { width: 110px; padding: 6px; }
-.compass-radial .compass-card.is-ring2 .compass-card-title { font-size: var(--font-ui-smaller); }
+
+/* Second-hop cards: title only, smaller. */
+.compass-card.is-small { width: 110px; padding: 6px; }
+.compass-card.is-small .compass-card-title { font-size: var(--font-ui-smaller); }
 .compass-ring {
     position: absolute;
     left: 50%;
@@ -179,4 +183,24 @@
     border: 1px dashed var(--background-modifier-border);
     border-radius: 50%;
     pointer-events: none;
+}
+
+.compass-modes-sep { width: 1px; margin: 2px 4px; background-color: var(--background-modifier-border); }
+
+/* In two-hop mode a direction group holds its direct cards next to the center and second-hop cards further out. */
+.compass-area-body {
+    display: flex;
+    align-items: center;
+    gap: 48px;
+}
+.compass-west .compass-area-body { flex-direction: row-reverse; }
+.compass-east .compass-area-body { flex-direction: row; }
+.compass-north .compass-area-body,
+.compass-contrast .compass-area-body,
+.compass-similar .compass-area-body { flex-direction: column-reverse; }
+.compass-south .compass-area-body { flex-direction: column; }
+.compass-hop2 {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), 110px);
+    gap: 10px;
 }
