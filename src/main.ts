@@ -329,10 +329,12 @@ class CompassModal extends Modal implements HoverParent {
         const file = node instanceof TFile ? node : undefined;
         const kind = typeof node === "string" ? " is-tag" : file ? "" : " is-unresolved";
         const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}${kind}`, attr: { "data-area": area, "data-path": nodeKey(node) } });
-        const title = el.createDiv({ cls: "compass-card-title", text: typeof node === "string" ? node : (file?.basename ?? (node as Unresolved).unresolved) });
-        // Aliases follow the name as "Name / alias / alias".
+        // lang=ja lets word-break: auto-phrase wrap Japanese titles at phrase boundaries instead of mid-word.
+        const title = el.createDiv({ cls: "compass-card-title", attr: { lang: "ja" }, text: typeof node === "string" ? node : (file?.basename ?? (node as Unresolved).unresolved) });
+        // Aliases follow the name as "Name / alias / alias"; each alias wraps to the next line as a whole.
         for (const alias of file ? (parseFrontMatterAliases(this.app.metadataCache.getFileCache(file)?.frontmatter) ?? []) : []) {
-            title.createSpan({ cls: "compass-card-alias", text: ` / ${alias}` });
+            title.createSpan({ cls: "compass-card-alias-sep", text: " / " });
+            title.createSpan({ cls: "compass-card-alias", text: alias });
         }
         const src = thumbnail && file ? await imageSrc(this.app, file) : undefined;
         if (src) el.createEl("img", { attr: { src, loading: "lazy" } });

@@ -130,7 +130,9 @@
     overflow: hidden;
 }
 .compass-card.is-center .compass-card-title { font-size: var(--font-ui-medium); }
-.compass-card-alias { color: var(--text-muted); }
+.compass-card-title { word-break: auto-phrase; }
+.compass-card-alias, .compass-card-alias-sep { color: var(--text-muted); font-size: 0.8em; }
+.compass-card-alias { display: inline-block; max-width: 100%; }
 
 .compass-card img {
     display: block;
