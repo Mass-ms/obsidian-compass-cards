@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, Component, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
 /** Direction groups plus "リンク" (plain links and backlinks that carry no direction field) and "タグ". */
@@ -534,33 +534,59 @@ function tagNeighbours(app: App, tag: string): Map<Group, Node[]> {
     return new Map<Group, Node[]>([["北", parent], ["南", notes.slice(0, TAG_NOTE_LIMIT)]]);
 }
 
-type BaseEmbed = Component & { loadFile?(): Promise<void>; controller?: { view?: { data?: { data?: { file: TFile }[] } } } };
+type BaseEmbed = Component & { loadFile?(): Promise<void> };
 type BaseEmbedFactory = (ctx: { app: App; containerEl: HTMLElement; sourcePath: string; linktext: string; depth: number }, file: TFile, subpath: string) => BaseEmbed;
+type BaseResults = { file: TFile }[];
+const BASE_BLOCK = /^(`{3,}|~{3,})base[ \t]*\r?\n[\s\S]*?^\1[ \t]*$/gm;
 
 /**
- * Files listed by the bases a note embeds (`![[X.base#View]]`), evaluated with that note as `this`.
- * There is no public query API, so each embed is rendered off-screen and its view's results (BasesView.data) are read.
+ * The results (BasesView.data) of the first base view among a component and its children. An embed keeps its query
+ * controller in `controller`; a code block adds the controller as a child component.
+ */
+function findBaseResults(c: unknown, depth = 0): BaseResults | undefined {
+    type Holder = { view?: { data?: { data?: BaseResults } }; controller?: Holder; _children?: unknown[] };
+    const o = c as Holder | undefined;
+    const own = o?.view?.data?.data ?? o?.controller?.view?.data?.data;
+    return own ?? (depth < 4 ? (o?._children ?? []).map((x) => findBaseResults(x, depth + 1)).find(Boolean) : undefined);
+}
+
+/**
+ * Files listed by the bases in a note, evaluated with that note as `this`: embeds of .base files (`![[X.base#View]]`)
+ * and ```base code blocks. There is no public query API, so each base is rendered off-screen and its view's results read.
  */
 async function baseEntries(app: App, note: TFile): Promise<TFile[]> {
-    // shortcut: ```base code blocks are not read, only embeds of .base files; add them if notes start using inline bases as hubs.
-    const factory = (app as unknown as { embedRegistry?: { embedByExtension?: Record<string, BaseEmbedFactory> } }).embedRegistry?.embedByExtension?.base;
     const files: TFile[] = [];
+    const read = async (render: (el: HTMLElement, owner: Component) => Promise<void>) => {
+        const el = document.body.createDiv({ attr: { style: "position:fixed;left:-10000px;top:0;width:800px;height:600px" } });
+        const owner = new Component();
+        owner.load();
+        try {
+            await render(el, owner);
+            // The query runs asynchronously after rendering; give it up to 3 s.
+            let results = findBaseResults(owner);
+            for (let i = 0; i < 150 && !results; i++) {
+                await sleep(20);
+                results = findBaseResults(owner);
+            }
+            files.push(...(results ?? []).map((e) => e.file));
+        } finally {
+            owner.unload();
+            el.remove();
+        }
+    };
+
+    const factory = (app as unknown as { embedRegistry?: { embedByExtension?: Record<string, BaseEmbedFactory> } }).embedRegistry?.embedByExtension?.base;
     for (const embed of app.metadataCache.getFileCache(note)?.embeds ?? []) {
         const { path, subpath } = parseLinktext(embed.link);
         const base = app.metadataCache.getFirstLinkpathDest(path, note.path);
         if (!factory || base?.extension !== "base") continue;
-        const containerEl = document.body.createDiv({ attr: { style: "position:fixed;left:-10000px;top:0;width:800px;height:600px" } });
-        const view = factory({ app, containerEl, sourcePath: note.path, linktext: embed.link, depth: 0 }, base, subpath);
-        try {
-            view.load();
+        await read(async (containerEl, owner) => {
+            const view = owner.addChild(factory({ app, containerEl, sourcePath: note.path, linktext: embed.link, depth: 0 }, base, subpath));
             await view.loadFile?.();
-            // The query runs asynchronously after loading; give it up to 3 s.
-            for (let i = 0; i < 150 && !view.controller?.view?.data?.data; i++) await sleep(20);
-            files.push(...(view.controller?.view?.data?.data ?? []).map((e) => e.file));
-        } finally {
-            view.unload();
-            containerEl.remove();
-        }
+        });
+    }
+    for (const [block] of (await readText(app, note)).matchAll(BASE_BLOCK)) {
+        await read((el, owner) => MarkdownRenderer.render(app, block, el, note.path, owner));
     }
     return files;
 }
