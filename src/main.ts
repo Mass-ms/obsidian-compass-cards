@@ -1,4 +1,4 @@
-import { App, MarkdownView, Modal, Plugin, TFile, getLinkpath } from "obsidian";
+import { App, Hotkey, MarkdownView, Modal, Plugin, TFile, getLinkpath } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, embedRefs, parseDirectionFields } from "./fields";
 
 const AREA: Record<Direction, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar" };
@@ -72,6 +72,14 @@ class CompassModal extends Modal {
             this.twoHop = lastTwoHop = !this.twoHop;
             void this.render();
         };
+        // App hotkeys don't reach an open modal, so bind the open command's own hotkeys here to close it (a toggle).
+        const hm = (this.app as unknown as { hotkeyManager: { getHotkeys(id: string): Hotkey[] | undefined; getDefaultHotkeys(id: string): Hotkey[] | undefined } }).hotkeyManager;
+        for (const hk of hm.getHotkeys("compass-cards:open") ?? hm.getDefaultHotkeys("compass-cards:open") ?? []) {
+            this.scope.register(hk.modifiers, hk.key, () => {
+                this.close();
+                return false;
+            });
+        }
         this.enablePanZoom(this.contentEl);
         void this.render();
     }
