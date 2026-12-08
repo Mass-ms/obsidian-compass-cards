@@ -251,3 +251,6 @@
 /* ::: suggestions */
 .compass-suggest-name { font-weight: 600; }
 .compass-suggest-hint { color: var(--text-muted); }
+
+/* Page previews normally sit below modals; lift them while the overlay is open. */
+body:has(.compass-cards-modal) .popover.hover-popover { z-index: calc(var(--layer-modal) + 1); }

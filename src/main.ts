@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, MarkdownView, Menu, Modal, Plugin, TFile, getAllTags, getLinkpath } from "obsidian";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, getAllTags, getLinkpath } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
 /** Direction groups plus "リンク": plain links and backlinks that carry no direction field. */
@@ -22,6 +22,8 @@ export default class CompassCardsPlugin extends Plugin {
                 return true;
             },
         });
+        // Ctrl+hover over a card shows the core page preview (togglable in Settings → Page preview).
+        this.registerHoverLinkSource(HOVER_SOURCE, { display: "Compass Cards", defaultMod: true });
         const suggest = new DirectionSuggest(this.app);
         this.registerEditorSuggest(suggest);
         // Only the first suggester that triggers is shown, and Various Complements triggers on any token (e.g. right
@@ -39,6 +41,8 @@ export default class CompassCardsPlugin extends Plugin {
     }
 }
 
+const HOVER_SOURCE = "compass-cards";
+
 type Mode = "compass" | "radial";
 const MODES: [Mode, string][] = [["compass", "方角"], ["radial", "同心円"]];
 // Remembered across openings (reset when the plugin reloads).
@@ -53,7 +57,8 @@ let lastShowLinks = true;
 type Edge = { from: HTMLElement; to: HTMLElement; area: string; shape: "compass" | "straight" };
 type RingNode = { file: TFile; area: string; parent?: RingNode; el?: HTMLElement };
 
-class CompassModal extends Modal {
+class CompassModal extends Modal implements HoverParent {
+    hoverPopover: HoverPopover | null = null;
     private resizeObserver: ResizeObserver | null = null;
     private grid: HTMLElement | null = null;
     private view = { x: 0, y: 0, k: 1 };
@@ -319,6 +324,9 @@ class CompassModal extends Modal {
                 void this.render();
             }
         };
+        el.addEventListener("mouseover", (event) => {
+            this.app.workspace.trigger("hover-link", { event, source: HOVER_SOURCE, hoverParent: this, targetEl: el, linktext: file.path, sourcePath: this.center.path });
+        });
         if (!isCenter) {
             el.oncontextmenu = (e) => {
                 e.preventDefault();
