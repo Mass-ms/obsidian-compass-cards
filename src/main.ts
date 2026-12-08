@@ -567,11 +567,12 @@ class CompassBoard implements HoverParent {
      * relation written in `file` is rewritten there as the inverse; a new relation goes into the center note.
      */
     private async relate(center: TFile, node: TFile | Unresolved, dir: Direction | null) {
+        // Redraws keep the pan/zoom, so the view doesn't jump back to the start after every relation change.
         if (!(node instanceof TFile) && !dir) {
             // Dropping a relation to a missing note only edits the center; no note is created for it.
             const name = node.unresolved;
             await editNote(this.app, center, (t) => refileLink(t, (linkpath) => linkpath === name, null));
-            void this.render();
+            void this.render(true);
             return;
         }
         // Giving a missing note a relation creates it first, so its link resolves and the field can name it.
@@ -583,7 +584,7 @@ class CompassBoard implements HoverParent {
             const link = `[[${this.app.metadataCache.fileToLinktext(file, center.path, true)}]]`;
             await editNote(this.app, center, (t) => ({ text: addLink(t, dir, link), found: true }));
         }
-        void this.render();
+        void this.render(true);
     }
 }
 
