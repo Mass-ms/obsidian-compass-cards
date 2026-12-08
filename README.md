@@ -67,6 +67,13 @@ An Obsidian plugin that shows the notes linked through direction fields (北/南
 - エイリアスはタイトルの後ろに「名前 / 別名」の形で出す．
 - エディタで `:::` と打つと方角フィールドの候補が出る．行頭なら `北:: [[]]`，文中なら `(北::[[]])` を入れる．リンクの直後（`[[X]]:::`）ならそのリンクを包む．
 
+## 参考にしたもの
+
+- [ExcaliBrain](https://github.com/zsviczian/excalibrain)（zsviczian）：方角フィールドで関係を張り，中心ノートのまわりに並べて見るという仕組みそのもの．このプラグインはその代わりとして作った．
+- [Idea Compass](https://scrapbox.io/evergreens/Idea_Compass)：注意を北・南・西・東の4方向に向けてアイデア同士をつなぐという考え方．方角フィールドの元．
+- [Excalidraw](https://github.com/zsviczian/obsidian-excalidraw-plugin)：手描き風の見た目とフォント．
+- [Scrapboxノードベースビュワーを作ってみた - 道端のドクダミ](https://dokudamichang.hatenablog.com/entry/2026/12/03/221930)：カードを方角ごとや同心円に並べる見せ方と2ホップ表示．
+
 ## 必要なもの
 
 - Obsidian 1.5.7 以降．
