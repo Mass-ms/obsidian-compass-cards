@@ -240,6 +240,10 @@
 .compass-card.is-tag:not(.is-center) .compass-card-title { color: #f08c00; }
 .compass-tag .compass-area-body { flex-direction: column; }
 
+/* Links to notes that don't exist yet: dashed, dimmed outline and muted title. */
+.compass-sketch-card.is-unresolved { stroke-dasharray: 6 5; opacity: 0.7; }
+.compass-card.is-unresolved .compass-card-title { color: var(--text-muted); }
+
 /* ::: suggestions */
 .compass-suggest-name { font-weight: 600; }
 .compass-suggest-hint { color: var(--text-muted); }

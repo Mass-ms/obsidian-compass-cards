@@ -6,9 +6,13 @@ type Group = Direction | "リンク" | "タグ";
 const GROUPS: Group[] = [...DIRECTIONS, "リンク", "タグ"];
 const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar", リンク: "plain", タグ: "tag" };
 
-/** What a card shows: a note, or a tag such as "#life" whose compass lists the notes carrying it. */
-type Node = TFile | string;
-const nodeKey = (n: Node) => (typeof n === "string" ? `tag:${n.toLowerCase()}` : n.path);
+/**
+ * What a card shows: a note, a tag such as "#life" whose compass lists the notes carrying it, or a link to a note
+ * that doesn't exist yet (created when it is opened or given a relation).
+ */
+type Unresolved = { unresolved: string };
+type Node = TFile | string | Unresolved;
+const nodeKey = (n: Node) => (typeof n === "string" ? `tag:${n.toLowerCase()}` : n instanceof TFile ? n.path : `unresolved:${n.unresolved.toLowerCase()}`);
 // shortcut: a tag's compass shows only its most recently modified notes, without thumbnails; raise if that hides too much.
 const TAG_NOTE_LIMIT = 100;
 
@@ -193,9 +197,11 @@ class CompassModal extends Modal implements HoverParent {
         const seen = new Set([nodeKey(this.center)]);
         const around = async (node: Node, parent?: RingNode) => {
             const out: RingNode[] = [];
+            let n: Map<Group, Node[]>;
             // Plain links and tags only around the center: expanding them for every neighbour would swamp the two-hop view.
-            if (parent && typeof node === "string") return out;
-            const n = typeof node === "string" ? tagNeighbours(this.app, node) : await neighbours(this.app, node, !parent && this.showLinks, !parent);
+            if (node instanceof TFile) n = await neighbours(this.app, node, !parent && this.showLinks, !parent);
+            else if (typeof node === "string" && !parent) n = tagNeighbours(this.app, node);
+            else return out; // a missing note has nothing to read; tags aren't expanded in the second hop
             for (const dir of GROUPS) {
                 for (const f of n.get(dir) ?? []) {
                     if (seen.has(nodeKey(f))) continue;
@@ -311,34 +317,45 @@ class CompassModal extends Modal implements HoverParent {
     }
 
     private async card(parent: HTMLElement, node: Node, isCenter: boolean, area = "center", thumbnail = true) {
-        const isTag = typeof node === "string";
-        const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}${isTag ? " is-tag" : ""}`, attr: { "data-area": area, "data-path": nodeKey(node) } });
-        el.createDiv({ cls: "compass-card-title", text: isTag ? node : node.basename });
-        const src = thumbnail && !isTag ? await imageSrc(this.app, node) : undefined;
+        const file = node instanceof TFile ? node : undefined;
+        const kind = typeof node === "string" ? " is-tag" : file ? "" : " is-unresolved";
+        const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}${kind}`, attr: { "data-area": area, "data-path": nodeKey(node) } });
+        el.createDiv({ cls: "compass-card-title", text: typeof node === "string" ? node : (file?.basename ?? (node as Unresolved).unresolved) });
+        const src = thumbnail && file ? await imageSrc(this.app, file) : undefined;
         if (src) el.createEl("img", { attr: { src, loading: "lazy" } });
-        el.onclick = () => {
+        const center = this.center;
+        const sourcePath = center instanceof TFile ? center.path : "";
+        el.onclick = async () => {
             if (!isCenter) {
-                this.center = node;
+                // Going to a link whose note doesn't exist yet creates it, like clicking that link in a note.
+                this.center = typeof node === "string" || file ? node : await this.createNote((node as Unresolved).unresolved, sourcePath);
                 void this.render();
                 return;
             }
-            if (isTag) this.searchTag(node);
-            else void this.app.workspace.getLeaf(false).openFile(node);
+            if (typeof node === "string") this.searchTag(node);
+            else if (file) void this.app.workspace.getLeaf(false).openFile(file);
             this.close();
         };
-        if (isTag) return el;
-        const center = this.center;
-        el.addEventListener("mouseover", (event) => {
-            this.app.workspace.trigger("hover-link", { event, source: HOVER_SOURCE, hoverParent: this, targetEl: el, linktext: node.path, sourcePath: typeof center === "string" ? "" : center.path });
-        });
+        if (typeof node === "string") return el;
+        if (file) {
+            el.addEventListener("mouseover", (event) => {
+                this.app.workspace.trigger("hover-link", { event, source: HOVER_SOURCE, hoverParent: this, targetEl: el, linktext: file.path, sourcePath });
+            });
+        }
         // Relations are direction fields between two notes, so a tag's compass has no relation menu.
-        if (!isCenter && typeof center !== "string") {
+        if (!isCenter && center instanceof TFile) {
             el.oncontextmenu = (e) => {
                 e.preventDefault();
                 void this.relationMenu(e, center, node);
             };
         }
         return el;
+    }
+
+    /** Create the note a missing link points to, in the folder Obsidian uses when such a link is clicked. */
+    private createNote(linktext: string, sourcePath: string) {
+        const fm = this.app.fileManager as unknown as { createNewMarkdownFileFromLinktext(linktext: string, sourcePath: string): Promise<TFile> };
+        return fm.createNewMarkdownFileFromLinktext(linktext, sourcePath);
     }
 
     /** Open the core search for a tag (clicking a tag in a note does the same). */
@@ -348,9 +365,9 @@ class CompassModal extends Modal implements HoverParent {
     }
 
     /** Right-click on a card: set or change how it relates to the center, or drop the relation. */
-    private async relationMenu(e: MouseEvent, center: TFile, file: TFile) {
+    private async relationMenu(e: MouseEvent, center: TFile, file: TFile | Unresolved) {
         const n = await neighbours(this.app, center);
-        const current = DIRECTIONS.find((d) => n.get(d)?.includes(file));
+        const current = DIRECTIONS.find((d) => n.get(d)?.some((x) => nodeKey(x) === nodeKey(file)));
         const menu = new Menu();
         for (const [name, hint] of FIELD_HINTS) {
             const d = DIRECTIONS.find((x) => x === name);
@@ -367,7 +384,16 @@ class CompassModal extends Modal implements HoverParent {
      * Make `file` relate to `center` as `dir` (null: no relation). Fields stay in whichever note states them, so a
      * relation written in `file` is rewritten there as the inverse; a new relation goes into the center note.
      */
-    private async relate(center: TFile, file: TFile, dir: Direction | null) {
+    private async relate(center: TFile, node: TFile | Unresolved, dir: Direction | null) {
+        if (!(node instanceof TFile) && !dir) {
+            // Dropping a relation to a missing note only edits the center; no note is created for it.
+            const name = node.unresolved;
+            await editNote(this.app, center, (t) => refileLink(t, (linkpath) => linkpath === name, null));
+            void this.render();
+            return;
+        }
+        // Giving a missing note a relation creates it first, so its link resolves and the field can name it.
+        const file = node instanceof TFile ? node : await this.createNote(node.unresolved, center.path);
         const pointsAt = (from: TFile, to: TFile) => (linkpath: string) => this.app.metadataCache.getFirstLinkpathDest(linkpath, from.path)?.path === to.path;
         const inCenter = await editNote(this.app, center, (t) => refileLink(t, pointsAt(center, file), dir));
         const inFile = file.extension === "md" && (await editNote(this.app, file, (t) => refileLink(t, pointsAt(file, center), dir && INVERSE[dir])));
@@ -385,14 +411,14 @@ class CompassModal extends Modal implements HoverParent {
  * with `withTags`, the "タグ" group holds the note's tags.
  */
 async function neighbours(app: App, center: TFile, withLinks = false, withTags = false): Promise<Map<Group, Node[]>> {
-    const result = new Map<Group, TFile[]>(GROUPS.map((d) => [d, []]));
-    const add = (dir: Group, f: TFile | null) => {
+    const result = new Map<Group, Node[]>(GROUPS.map((d) => [d, []]));
+    const add = (dir: Group, n: Node | null) => {
         const list = result.get(dir)!;
-        if (f && f.path !== center.path && !list.includes(f)) list.push(f);
+        if (n && nodeKey(n) !== center.path && !list.some((x) => nodeKey(x) === nodeKey(n))) list.push(n);
     };
     const resolve = (link: string, from: TFile) => app.metadataCache.getFirstLinkpathDest(getLinkpath(link), from.path);
 
-    for (const [dir, links] of await fieldsOf(app, center)) links.forEach((l) => add(dir, resolve(l, center)));
+    for (const [dir, links] of await fieldsOf(app, center)) links.forEach((l) => add(dir, resolve(l, center) ?? { unresolved: l }));
 
     // resolvedLinks lags behind unsaved edits, so notes open in an editor are always checked as well.
     const sources = new Set(Object.entries(app.metadataCache.resolvedLinks).filter(([, t]) => t[center.path]).map(([p]) => p));
@@ -407,7 +433,7 @@ async function neighbours(app: App, center: TFile, withLinks = false, withTags =
 
     if (withLinks) {
         // shortcut: plain links come from resolvedLinks, so unsaved edits show up only after Obsidian re-indexes the note.
-        const placed = new Set([...result.values()].flat().map((f) => f.path));
+        const placed = new Set([...result.values()].flat().map(nodeKey));
         const linked = new Set(Object.keys(app.metadataCache.resolvedLinks[center.path] ?? {}));
         sources.forEach((p) => {
             if (app.metadataCache.resolvedLinks[p]?.[center.path]) linked.add(p);
@@ -416,10 +442,13 @@ async function neighbours(app: App, center: TFile, withLinks = false, withTags =
             const f = app.vault.getFileByPath(path);
             if (f?.extension === "md" && !placed.has(path)) add("リンク", f);
         }
+        for (const name of Object.keys(app.metadataCache.unresolvedLinks[center.path] ?? {})) {
+            const n = { unresolved: name };
+            if (!placed.has(nodeKey(n))) add("リンク", n);
+        }
     }
-    if (!withTags) return result;
-    const tags = [...new Set(getAllTags(app.metadataCache.getFileCache(center) ?? {}) ?? [])];
-    return new Map<Group, Node[]>([...result, ["タグ", tags]]);
+    if (withTags) result.set("タグ", [...new Set(getAllTags(app.metadataCache.getFileCache(center) ?? {}) ?? [])]);
+    return result;
 }
 
 /**
@@ -576,7 +605,7 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
         outlines.createSvg("path", { cls: "compass-sketch-group", attr: { d: roughRect(rng(hash(el.className)), box(el), 1) } });
     });
     root.querySelectorAll<HTMLElement>(".compass-card").forEach((el) => {
-        const cls = el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card";
+        const cls = [el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card", ...(el.hasClass("is-unresolved") ? ["is-unresolved"] : [])];
         const j = rng(hash(el.dataset.path ?? ""));
         if (el.dataset.rot === undefined) {
             outlines.createSvg("path", { cls, attr: { d: roughRect(j, box(el), 2) } });
