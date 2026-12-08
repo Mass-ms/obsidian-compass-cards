@@ -59,6 +59,7 @@ const MODES: [Mode, string][] = [["compass", "方角"], ["radial", "同心円"]]
 let lastMode: Mode = "compass";
 let lastTwoHop = false;
 let lastShowLinks = true;
+let lastShowUnresolved = true;
 
 /**
  * A link to draw: from a card to a related card; `area` is the relation of `to` as seen from `from`.
@@ -79,6 +80,8 @@ class CompassModal extends Modal implements HoverParent {
     private twoHopButton: HTMLElement | null = null;
     private showLinks = lastShowLinks;
     private linksButton: HTMLElement | null = null;
+    private showUnresolved = lastShowUnresolved;
+    private unresolvedButton: HTMLElement | null = null;
 
     constructor(app: App, private center: Node) {
         super(app);
@@ -105,6 +108,11 @@ class CompassModal extends Modal implements HoverParent {
         this.linksButton = bar.createEl("button", { text: "リンク" });
         this.linksButton.onclick = () => {
             this.showLinks = lastShowLinks = !this.showLinks;
+            void this.render();
+        };
+        this.unresolvedButton = bar.createEl("button", { text: "未作成" });
+        this.unresolvedButton.onclick = () => {
+            this.showUnresolved = lastShowUnresolved = !this.showUnresolved;
             void this.render();
         };
         // App hotkeys don't reach an open modal, so bind the open command's own hotkeys here to close it (a toggle).
@@ -166,6 +174,7 @@ class CompassModal extends Modal implements HoverParent {
         this.modeButtons.forEach((b, m) => b.toggleClass("is-active", m === this.mode));
         this.twoHopButton?.toggleClass("is-active", this.twoHop);
         this.linksButton?.toggleClass("is-active", this.showLinks);
+        this.unresolvedButton?.toggleClass("is-active", this.showUnresolved);
         const { root, edges } = this.mode === "compass" ? await this.buildCompass() : await this.buildRadial();
         const links = root.createSvg("svg", { cls: "compass-links" });
         const outlines = root.createSvg("svg", { cls: "compass-outlines" });
@@ -204,7 +213,7 @@ class CompassModal extends Modal implements HoverParent {
             else return out; // a missing note has nothing to read; tags aren't expanded in the second hop
             for (const dir of GROUPS) {
                 for (const f of n.get(dir) ?? []) {
-                    if (seen.has(nodeKey(f))) continue;
+                    if (seen.has(nodeKey(f)) || (!this.showUnresolved && typeof f !== "string" && !(f instanceof TFile))) continue;
                     seen.add(nodeKey(f));
                     out.push({ node: f, area: AREA[dir], parent });
                 }
