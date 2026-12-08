@@ -22,7 +22,15 @@ export default class CompassCardsPlugin extends Plugin {
                 return true;
             },
         });
-        this.registerEditorSuggest(new DirectionSuggest(this.app));
+        const suggest = new DirectionSuggest(this.app);
+        this.registerEditorSuggest(suggest);
+        // Only the first suggester that triggers is shown, and Various Complements triggers on any token (e.g. right
+        // after "]]"). Ours only triggers on ":::", so moving it to the front doesn't take anything from the others.
+        const suggests = (this.app.workspace as unknown as { editorSuggest?: { suggests: unknown[] } }).editorSuggest?.suggests;
+        if (suggests?.includes(suggest)) {
+            suggests.splice(suggests.indexOf(suggest), 1);
+            suggests.unshift(suggest);
+        }
     }
 
     onunload() {
