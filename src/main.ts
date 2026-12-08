@@ -1,4 +1,4 @@
-import { App, Modal, Plugin, TFile, getLinkpath } from "obsidian";
+import { App, MarkdownView, Modal, Plugin, TFile, getLinkpath } from "obsidian";
 import { DIRECTIONS, Direction, INVERSE, firstImageRef, parseDirectionFields } from "./fields";
 
 const AREA: Record<Direction, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar" };
@@ -134,10 +134,12 @@ async function neighbours(app: App, center: TFile): Promise<Map<Direction, TFile
 
     for (const [dir, links] of await fieldsOf(app, center)) links.forEach((l) => add(dir, resolve(l, center)));
 
-    for (const [path, targets] of Object.entries(app.metadataCache.resolvedLinks)) {
-        if (!targets[center.path]) continue;
+    // resolvedLinks lags behind unsaved edits, so notes open in an editor are always checked as well.
+    const sources = new Set(Object.entries(app.metadataCache.resolvedLinks).filter(([, t]) => t[center.path]).map(([p]) => p));
+    openEditors(app).forEach((_, path) => sources.add(path));
+    for (const path of sources) {
         const src = app.vault.getFileByPath(path);
-        if (!src) continue;
+        if (!src || src.path === center.path) continue;
         for (const [dir, links] of await fieldsOf(app, src)) {
             if (links.some((l) => resolve(l, src)?.path === center.path)) add(INVERSE[dir], src);
         }
@@ -145,13 +147,28 @@ async function neighbours(app: App, center: TFile): Promise<Map<Direction, TFile
     return result;
 }
 
+/** Live text of notes open in an editor, keyed by path. */
+function openEditors(app: App) {
+    const texts = new Map<string, string>();
+    app.workspace.getLeavesOfType("markdown").forEach((leaf) => {
+        const view = leaf.view;
+        if (view instanceof MarkdownView && view.file) texts.set(view.file.path, view.editor.getValue());
+    });
+    return texts;
+}
+
+/** Note text, preferring an open editor's unsaved content over the saved file. */
+async function readText(app: App, file: TFile) {
+    return openEditors(app).get(file.path) ?? app.vault.cachedRead(file);
+}
+
 async function fieldsOf(app: App, file: TFile) {
-    return file.extension === "md" ? parseDirectionFields(await app.vault.cachedRead(file)) : new Map<Direction, string[]>();
+    return file.extension === "md" ? parseDirectionFields(await readText(app, file)) : new Map<Direction, string[]>();
 }
 
 async function imageSrc(app: App, file: TFile): Promise<string | undefined> {
     if (file.extension !== "md") return undefined;
-    const ref = firstImageRef(await app.vault.cachedRead(file));
+    const ref = firstImageRef(await readText(app, file));
     if (!ref) return undefined;
     // shortcut: relative markdown image paths are not resolved; only http(s) URLs and wiki embeds.
     if (ref.kind === "url") return /^https?:\/\//.test(ref.target) ? ref.target : undefined;
