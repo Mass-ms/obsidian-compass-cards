@@ -131,3 +131,52 @@
     margin-top: 6px;
     object-fit: cover;
 }
+
+/* View switcher, fixed in the modal's top-left corner (outside the pan/zoom layer). */
+.compass-modes {
+    position: absolute;
+    top: 10px;
+    left: 14px;
+    z-index: 5;
+    display: flex;
+    gap: 6px;
+    font-family: var(--compass-font);
+}
+.compass-modes button {
+    font-family: inherit;
+    font-size: var(--font-ui-small);
+    padding: 2px 10px;
+    height: auto;
+    background-color: var(--background-primary);
+    box-shadow: none;
+    border: 1px solid var(--background-modifier-border);
+}
+.compass-modes button.is-active {
+    border-color: #6965db;
+    color: var(--text-normal);
+    background-color: color-mix(in srgb, #6965db 25%, var(--background-primary));
+}
+
+/* Ring views: cards positioned by their center on concentric rings. */
+.compass-radial {
+    position: relative;
+    transform-origin: 0 0;
+    font-family: var(--compass-font);
+}
+.compass-radial .compass-card {
+    position: absolute;
+    z-index: 1;
+    transform: translate(-50%, -50%);
+}
+.compass-radial .compass-card.is-ring1 { width: 150px; }
+.compass-radial .compass-card.is-ring2 { width: 110px; padding: 6px; }
+.compass-radial .compass-card.is-ring2 .compass-card-title { font-size: var(--font-ui-smaller); }
+.compass-ring {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    border: 1px dashed var(--background-modifier-border);
+    border-radius: 50%;
+    pointer-events: none;
+}
