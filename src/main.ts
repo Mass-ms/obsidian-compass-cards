@@ -734,7 +734,14 @@ async function editNote(app: App, file: TFile, edit: (text: string) => { text: s
         let s = 0, e = 0;
         while (s < old.length && old[s] === text[s]) s++;
         while (e < old.length - s && e < text.length - s && old[old.length - 1 - e] === text[text.length - 1 - e]) e++;
-        if (text !== old) ed.replaceRange(text.slice(s, text.length - e), ed.offsetToPos(s), ed.offsetToPos(old.length - e));
+        if (text !== old) {
+            const insert = text.slice(s, text.length - e);
+            // Editor.replaceRange asks CodeMirror to scroll the cursor into view, which jumps a note read by scrolling
+            // (cursor still at the top) back up. Dispatch the change to CodeMirror directly, without scrolling.
+            const cm = (ed as unknown as { cm?: { dispatch(tr: { changes: { from: number; to: number; insert: string } }): void } }).cm;
+            if (cm) cm.dispatch({ changes: { from: s, to: old.length - e, insert } });
+            else ed.replaceRange(insert, ed.offsetToPos(s), ed.offsetToPos(old.length - e));
+        }
         return found;
     }
     const apply = (raw: string) => {
