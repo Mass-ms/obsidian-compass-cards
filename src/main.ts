@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, getAllTags, getLinkpath } from "obsidian";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, getAllTags, getLinkpath, parseFrontMatterAliases } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
 /** Direction groups plus "リンク" (plain links and backlinks that carry no direction field) and "タグ". */
@@ -329,7 +329,11 @@ class CompassModal extends Modal implements HoverParent {
         const file = node instanceof TFile ? node : undefined;
         const kind = typeof node === "string" ? " is-tag" : file ? "" : " is-unresolved";
         const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}${kind}`, attr: { "data-area": area, "data-path": nodeKey(node) } });
-        el.createDiv({ cls: "compass-card-title", text: typeof node === "string" ? node : (file?.basename ?? (node as Unresolved).unresolved) });
+        const title = el.createDiv({ cls: "compass-card-title", text: typeof node === "string" ? node : (file?.basename ?? (node as Unresolved).unresolved) });
+        // Aliases follow the name as "Name / alias / alias".
+        for (const alias of file ? (parseFrontMatterAliases(this.app.metadataCache.getFileCache(file)?.frontmatter) ?? []) : []) {
+            title.createSpan({ cls: "compass-card-alias", text: ` / ${alias}` });
+        }
         const src = thumbnail && file ? await imageSrc(this.app, file) : undefined;
         if (src) el.createEl("img", { attr: { src, loading: "lazy" } });
         const center = this.center;
