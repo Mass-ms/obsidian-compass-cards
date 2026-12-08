@@ -9,8 +9,11 @@
 
 .compass-cards-modal .modal-content {
     height: 100%;
-    overflow: auto;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
 }
+.compass-cards-modal .modal-content.is-panning { cursor: grabbing; }
 
 .compass-grid {
     position: relative;
@@ -26,6 +29,7 @@
     box-sizing: border-box;
     min-height: 100%;
     padding: 24px;
+    transform-origin: 0 0;
 }
 
 .compass-links {

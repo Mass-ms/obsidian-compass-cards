@@ -24,6 +24,8 @@ export default class CompassCardsPlugin extends Plugin {
 
 class CompassModal extends Modal {
     private resizeObserver: ResizeObserver | null = null;
+    private grid: HTMLElement | null = null;
+    private view = { x: 0, y: 0, k: 1 };
 
     constructor(app: App, private center: TFile) {
         super(app);
@@ -31,6 +33,7 @@ class CompassModal extends Modal {
 
     onOpen() {
         this.modalEl.addClass("compass-cards-modal");
+        this.enablePanZoom(this.contentEl);
         void this.render();
     }
 
@@ -38,11 +41,52 @@ class CompassModal extends Modal {
         this.resizeObserver?.disconnect();
     }
 
+    /** Wheel zooms around the cursor, dragging the background pans, double-click resets. */
+    private enablePanZoom(el: HTMLElement) {
+        el.addEventListener("wheel", (e) => {
+            e.preventDefault();
+            const r = el.getBoundingClientRect();
+            const px = e.clientX - r.left;
+            const py = e.clientY - r.top;
+            const k = Math.min(3, Math.max(0.2, this.view.k * Math.exp(-e.deltaY * 0.0015)));
+            this.view = { x: px - (px - this.view.x) * (k / this.view.k), y: py - (py - this.view.y) * (k / this.view.k), k };
+            this.applyView();
+        }, { passive: false });
+
+        el.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0 || (e.target instanceof Element && e.target.closest(".compass-card"))) return;
+            const start = { x: e.clientX - this.view.x, y: e.clientY - this.view.y };
+            el.setPointerCapture(e.pointerId);
+            el.addClass("is-panning");
+            const move = (ev: PointerEvent) => {
+                this.view = { ...this.view, x: ev.clientX - start.x, y: ev.clientY - start.y };
+                this.applyView();
+            };
+            el.addEventListener("pointermove", move);
+            el.addEventListener("pointerup", () => {
+                el.removeEventListener("pointermove", move);
+                el.removeClass("is-panning");
+            }, { once: true });
+        });
+
+        el.addEventListener("dblclick", (e) => {
+            if (e.target instanceof Element && e.target.closest(".compass-card")) return;
+            this.view = { x: 0, y: 0, k: 1 };
+            this.applyView();
+        });
+    }
+
+    private applyView() {
+        this.grid?.style.setProperty("transform", `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.k})`);
+    }
+
     private async render() {
         const n = await neighbours(this.app, this.center);
         this.resizeObserver?.disconnect();
         this.contentEl.empty();
         const grid = this.contentEl.createDiv({ cls: "compass-grid" });
+        this.grid = grid;
+        this.view = { x: 0, y: 0, k: 1 };
         const svg = grid.createSvg("svg", { cls: "compass-links" });
         const centerCard = await this.card(grid.createDiv({ cls: "compass-area compass-center" }), this.center, true);
         for (const dir of DIRECTIONS) {
@@ -125,11 +169,13 @@ function drawLinks(svg: SVGSVGElement, grid: HTMLElement, centerCard: HTMLElemen
         marker.createSvg("path", { cls: ["compass-arrow", `compass-link-${area}`], attr: { d: "M 0 0 L 10 5 L 0 10 z" } });
     }
     const g = grid.getBoundingClientRect();
+    const k = g.width / grid.offsetWidth || 1; // undo the pan/zoom scale: the SVG lives inside the transformed grid
     svg.setAttribute("width", String(grid.scrollWidth));
     svg.setAttribute("height", String(grid.scrollHeight));
     const box = (el: HTMLElement) => {
         const r = el.getBoundingClientRect();
-        return { l: r.left - g.left, r: r.right - g.left, t: r.top - g.top, b: r.bottom - g.top, cx: (r.left + r.right) / 2 - g.left, cy: (r.top + r.bottom) / 2 - g.top };
+        const l = (r.left - g.left) / k, t = (r.top - g.top) / k, w = r.width / k, h = r.height / k;
+        return { l, r: l + w, t, b: t + h, cx: l + w / 2, cy: t + h / 2 };
     };
     const c = box(centerCard);
     grid.querySelectorAll<HTMLElement>(".compass-card:not(.is-center)").forEach((el) => {
