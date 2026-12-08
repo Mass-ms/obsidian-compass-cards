@@ -1,10 +1,16 @@
 import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, getAllTags, getLinkpath } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
-/** Direction groups plus "リンク": plain links and backlinks that carry no direction field. */
-type Group = Direction | "リンク";
-const GROUPS: Group[] = [...DIRECTIONS, "リンク"];
-const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar", リンク: "plain" };
+/** Direction groups plus "リンク" (plain links and backlinks that carry no direction field) and "タグ". */
+type Group = Direction | "リンク" | "タグ";
+const GROUPS: Group[] = [...DIRECTIONS, "リンク", "タグ"];
+const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar", リンク: "plain", タグ: "tag" };
+
+/** What a card shows: a note, or a tag such as "#life" whose compass lists the notes carrying it. */
+type Node = TFile | string;
+const nodeKey = (n: Node) => (typeof n === "string" ? `tag:${n.toLowerCase()}` : n.path);
+// shortcut: a tag's compass shows only its most recently modified notes, without thumbnails; raise if that hides too much.
+const TAG_NOTE_LIMIT = 100;
 
 // Paths run from the center outward; arrows follow the flow 北→南 (abstract→concrete) and 西→東 (premise→application).
 // 対/類 are symmetric, so they get no arrow.
@@ -55,7 +61,7 @@ let lastShowLinks = true;
  * "compass" links leave the side of `from` that faces the area; "straight" links run between card edges.
  */
 type Edge = { from: HTMLElement; to: HTMLElement; area: string; shape: "compass" | "straight" };
-type RingNode = { file: TFile; area: string; parent?: RingNode; el?: HTMLElement };
+type RingNode = { node: Node; area: string; parent?: RingNode; el?: HTMLElement };
 
 class CompassModal extends Modal implements HoverParent {
     hoverPopover: HoverPopover | null = null;
@@ -70,7 +76,7 @@ class CompassModal extends Modal implements HoverParent {
     private showLinks = lastShowLinks;
     private linksButton: HTMLElement | null = null;
 
-    constructor(app: App, private center: TFile) {
+    constructor(app: App, private center: Node) {
         super(app);
     }
 
@@ -184,23 +190,24 @@ class CompassModal extends Modal implements HoverParent {
 
     /** Direct neighbours of the center and, in two-hop mode, each one's own new neighbours (first parent wins). */
     private async collect() {
-        const seen = new Set([this.center.path]);
-        const around = async (file: TFile, parent?: RingNode) => {
+        const seen = new Set([nodeKey(this.center)]);
+        const around = async (node: Node, parent?: RingNode) => {
             const out: RingNode[] = [];
-            // Plain links only around the center: expanding them for every neighbour would swamp the two-hop view.
-            const n = await neighbours(this.app, file, !parent && this.showLinks);
+            // Plain links and tags only around the center: expanding them for every neighbour would swamp the two-hop view.
+            if (parent && typeof node === "string") return out;
+            const n = typeof node === "string" ? tagNeighbours(this.app, node) : await neighbours(this.app, node, !parent && this.showLinks, !parent);
             for (const dir of GROUPS) {
                 for (const f of n.get(dir) ?? []) {
-                    if (seen.has(f.path)) continue;
-                    seen.add(f.path);
-                    out.push({ file: f, area: AREA[dir], parent });
+                    if (seen.has(nodeKey(f))) continue;
+                    seen.add(nodeKey(f));
+                    out.push({ node: f, area: AREA[dir], parent });
                 }
             }
             return out;
         };
         const ring1 = await around(this.center);
         const children = new Map<RingNode, RingNode[]>();
-        if (this.twoHop) for (const p of ring1) children.set(p, await around(p.file, p));
+        if (this.twoHop) for (const p of ring1) children.set(p, await around(p.node, p));
         return { ring1, children };
     }
 
@@ -220,7 +227,7 @@ class CompassModal extends Modal implements HoverParent {
             const body = group.createDiv({ cls: "compass-area-body" });
             const hop1 = body.createDiv({ cls: "compass-cards" });
             for (const n of nodes) {
-                n.el = await this.card(hop1, n.file, false, area);
+                n.el = await this.card(hop1, n.node, false, area, typeof this.center !== "string");
                 edges.push({ from: centerCard, to: n.el, area, shape: "compass" });
             }
             if (!kids.length) continue;
@@ -228,7 +235,7 @@ class CompassModal extends Modal implements HoverParent {
             const cols = area === "west" || area === "east" ? Math.ceil(kids.length / 10) : Math.min(8, kids.length);
             const hop2 = body.createDiv({ cls: "compass-hop2", attr: { style: `--cols: ${cols}` } });
             for (const c of kids) {
-                c.el = await this.card(hop2, c.file, false, c.area, false);
+                c.el = await this.card(hop2, c.node, false, c.area, false);
                 c.el.addClass("is-small");
                 edges.push({ from: c.parent!.el!, to: c.el, area: c.area, shape: "straight" });
             }
@@ -285,7 +292,7 @@ class CompassModal extends Modal implements HoverParent {
         for (const p of ring1) {
             const sector = (2 * Math.PI * weight(p)) / total;
             const a = cursor + sector / 2;
-            p.el = await this.card(root, p.file, false, p.area, !twoHop);
+            p.el = await this.card(root, p.node, false, p.area, !twoHop && typeof this.center !== "string");
             p.el.addClass("is-ring1");
             if (twoHop) placeLabel(p.el, r1, a, w1);
             else place(p.el, r1, a);
@@ -293,7 +300,7 @@ class CompassModal extends Modal implements HoverParent {
             const kids = children.get(p) ?? [];
             for (let i = 0; i < kids.length; i++) {
                 const c = kids[i];
-                c.el = await this.card(root, c.file, false, c.area, false);
+                c.el = await this.card(root, c.node, false, c.area, false);
                 c.el.addClass("is-ring2", "is-small");
                 placeLabel(c.el, r2, cursor + (sector * (i + 1)) / (kids.length + 1), w2);
                 edges.push({ from: p.el, to: c.el, area: c.area, shape: "straight" });
@@ -303,61 +310,64 @@ class CompassModal extends Modal implements HoverParent {
         return { root, edges };
     }
 
-    private async card(parent: HTMLElement, file: TFile, isCenter: boolean, area = "center", thumbnail = true) {
-        const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}`, attr: { "data-area": area, "data-path": file.path } });
-        el.createDiv({ cls: "compass-card-title", text: file.basename });
-        if (isCenter) {
-            const tags = [...new Set(getAllTags(this.app.metadataCache.getFileCache(file) ?? {}) ?? [])];
-            if (tags.length) {
-                const row = el.createDiv({ cls: "compass-tags" });
-                tags.forEach((t) => row.createSpan({ cls: "compass-tag", text: t }));
-            }
-        }
-        const src = thumbnail ? await imageSrc(this.app, file) : undefined;
+    private async card(parent: HTMLElement, node: Node, isCenter: boolean, area = "center", thumbnail = true) {
+        const isTag = typeof node === "string";
+        const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}${isTag ? " is-tag" : ""}`, attr: { "data-area": area, "data-path": nodeKey(node) } });
+        el.createDiv({ cls: "compass-card-title", text: isTag ? node : node.basename });
+        const src = thumbnail && !isTag ? await imageSrc(this.app, node) : undefined;
         if (src) el.createEl("img", { attr: { src, loading: "lazy" } });
         el.onclick = () => {
-            if (isCenter) {
-                void this.app.workspace.getLeaf(false).openFile(file);
-                this.close();
-            } else {
-                this.center = file;
+            if (!isCenter) {
+                this.center = node;
                 void this.render();
+                return;
             }
+            if (isTag) this.searchTag(node);
+            else void this.app.workspace.getLeaf(false).openFile(node);
+            this.close();
         };
+        if (isTag) return el;
+        const center = this.center;
         el.addEventListener("mouseover", (event) => {
-            this.app.workspace.trigger("hover-link", { event, source: HOVER_SOURCE, hoverParent: this, targetEl: el, linktext: file.path, sourcePath: this.center.path });
+            this.app.workspace.trigger("hover-link", { event, source: HOVER_SOURCE, hoverParent: this, targetEl: el, linktext: node.path, sourcePath: typeof center === "string" ? "" : center.path });
         });
-        if (!isCenter) {
+        // Relations are direction fields between two notes, so a tag's compass has no relation menu.
+        if (!isCenter && typeof center !== "string") {
             el.oncontextmenu = (e) => {
                 e.preventDefault();
-                void this.relationMenu(e, file);
+                void this.relationMenu(e, center, node);
             };
         }
         return el;
     }
 
+    /** Open the core search for a tag (clicking a tag in a note does the same). */
+    private searchTag(tag: string) {
+        const search = (this.app as unknown as { internalPlugins: { getPluginById(id: string): { instance?: { openGlobalSearch(q: string): void } } | null } }).internalPlugins.getPluginById("global-search");
+        search?.instance?.openGlobalSearch(`tag:${tag}`);
+    }
+
     /** Right-click on a card: set or change how it relates to the center, or drop the relation. */
-    private async relationMenu(e: MouseEvent, file: TFile) {
-        const n = await neighbours(this.app, this.center);
+    private async relationMenu(e: MouseEvent, center: TFile, file: TFile) {
+        const n = await neighbours(this.app, center);
         const current = DIRECTIONS.find((d) => n.get(d)?.includes(file));
         const menu = new Menu();
         for (const [name, hint] of FIELD_HINTS) {
             const d = DIRECTIONS.find((x) => x === name);
-            if (d) menu.addItem((i) => i.setTitle(`${d}:: ${hint}`).setChecked(d === current).onClick(() => void this.relate(file, d)));
+            if (d) menu.addItem((i) => i.setTitle(`${d}:: ${hint}`).setChecked(d === current).onClick(() => void this.relate(center, file, d)));
         }
         if (current) {
             menu.addSeparator();
-            menu.addItem((i) => i.setTitle("関係を外す").setIcon("unlink").onClick(() => void this.relate(file, null)));
+            menu.addItem((i) => i.setTitle("関係を外す").setIcon("unlink").onClick(() => void this.relate(center, file, null)));
         }
         menu.showAtPosition({ x: e.clientX, y: e.clientY });
     }
 
     /**
-     * Make `file` relate to the center as `dir` (null: no relation). Fields stay in whichever note states them, so a
+     * Make `file` relate to `center` as `dir` (null: no relation). Fields stay in whichever note states them, so a
      * relation written in `file` is rewritten there as the inverse; a new relation goes into the center note.
      */
-    private async relate(file: TFile, dir: Direction | null) {
-        const center = this.center;
+    private async relate(center: TFile, file: TFile, dir: Direction | null) {
         const pointsAt = (from: TFile, to: TFile) => (linkpath: string) => this.app.metadataCache.getFirstLinkpathDest(linkpath, from.path)?.path === to.path;
         const inCenter = await editNote(this.app, center, (t) => refileLink(t, pointsAt(center, file), dir));
         const inFile = file.extension === "md" && (await editNote(this.app, file, (t) => refileLink(t, pointsAt(file, center), dir && INVERSE[dir])));
@@ -371,9 +381,10 @@ class CompassModal extends Modal implements HoverParent {
 
 /**
  * Notes related to `center` by direction, from its own fields and from fields in notes that link to it.
- * With `withLinks`, the "リンク" group holds the remaining linked notes (links and backlinks, markdown only).
+ * With `withLinks`, the "リンク" group holds the remaining linked notes (links and backlinks, markdown only);
+ * with `withTags`, the "タグ" group holds the note's tags.
  */
-async function neighbours(app: App, center: TFile, withLinks = false): Promise<Map<Group, TFile[]>> {
+async function neighbours(app: App, center: TFile, withLinks = false, withTags = false): Promise<Map<Group, Node[]>> {
     const result = new Map<Group, TFile[]>(GROUPS.map((d) => [d, []]));
     const add = (dir: Group, f: TFile | null) => {
         const list = result.get(dir)!;
@@ -406,7 +417,23 @@ async function neighbours(app: App, center: TFile, withLinks = false): Promise<M
             if (f?.extension === "md" && !placed.has(path)) add("リンク", f);
         }
     }
-    return result;
+    if (!withTags) return result;
+    const tags = [...new Set(getAllTags(app.metadataCache.getFileCache(center) ?? {}) ?? [])];
+    return new Map<Group, Node[]>([...result, ["タグ", tags]]);
+}
+
+/**
+ * A tag's compass: its parent tag to the north (for nested tags like #a/b) and to the south the notes carrying it
+ * or one of its subtags, most recently modified first.
+ */
+function tagNeighbours(app: App, tag: string): Map<Group, Node[]> {
+    const t = tag.toLowerCase();
+    const notes = app.vault.getMarkdownFiles().filter((f) =>
+        (getAllTags(app.metadataCache.getFileCache(f) ?? {}) ?? []).some((x) => x.toLowerCase() === t || x.toLowerCase().startsWith(`${t}/`)),
+    );
+    notes.sort((a, b) => b.stat.mtime - a.stat.mtime);
+    const parent = tag.includes("/") ? [tag.slice(0, tag.lastIndexOf("/"))] : [];
+    return new Map<Group, Node[]>([["北", parent], ["南", notes.slice(0, TAG_NOTE_LIMIT)]]);
 }
 
 /** Live text of notes open in an editor, keyed by path. */
@@ -581,7 +608,8 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
             const mx = (x1 + x2) / 2;
             p = [x1, c.cy, mx, c.cy, mx, t.cy, x2, t.cy];
         } else {
-            const [y1, y2] = area === "south" ? [c.b, t.t] : [c.t, t.b];
+            // Groups in the bottom row (south, plain links, tags) hang below the center; the rest sit above it.
+            const [y1, y2] = area === "south" || area === "plain" || area === "tag" ? [c.b, t.t] : [c.t, t.b];
             const my = (y1 + y2) / 2;
             p = [c.cx, y1, c.cx, my, t.cx, my, t.cx, y2];
         }

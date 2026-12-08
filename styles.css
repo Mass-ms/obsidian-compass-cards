@@ -24,7 +24,7 @@
     grid-template-areas:
         "similar north contrast"
         "west    center east"
-        "plain   south  .";
+        "plain   south  tag";
     gap: 48px 64px;
     align-items: center;
     justify-items: center;
@@ -67,6 +67,7 @@
 .compass-link-contrast { color: #e03131; }
 .compass-link-similar { color: #6741d9; }
 .compass-link-plain { color: #868e96; stroke-dasharray: 5 4; }
+.compass-link-tag { color: #f08c00; stroke-dasharray: 2 4; }
 
 .compass-sketch-card, .compass-sketch-center, .compass-sketch-group {
     fill: none;
@@ -89,6 +90,7 @@
 .compass-contrast { grid-area: contrast; }
 .compass-similar { grid-area: similar; }
 .compass-plain { grid-area: plain; }
+.compass-tag { grid-area: tag; }
 
 .compass-label {
     margin-bottom: 6px;
@@ -233,20 +235,10 @@
 /* Plain links grow downward and left, away from the center, in two-hop mode too. */
 .compass-plain .compass-area-body { flex-direction: column; }
 
-/* Tags of the center note, as small chips under its title. */
-.compass-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-top: 6px;
-}
-.compass-tag {
-    font-size: var(--font-ui-smaller);
-    color: var(--text-muted);
-    padding: 0 6px;
-    border: 1px dashed var(--background-modifier-border);
-    border-radius: 8px;
-}
+/* Tag cards: just the tag, sized to it; clicking one opens that tag's compass. */
+.compass-card.is-tag { width: auto; min-width: 80px; max-width: 200px; }
+.compass-card.is-tag:not(.is-center) .compass-card-title { color: #f08c00; }
+.compass-tag .compass-area-body { flex-direction: column; }
 
 /* ::: suggestions */
 .compass-suggest-name { font-weight: 600; }
