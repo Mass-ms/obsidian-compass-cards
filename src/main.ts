@@ -187,10 +187,17 @@ class CompassModal extends Modal implements HoverParent {
         this.applyView();
 
         // Images load after layout and shift the cards, so redraw whenever the root changes size.
-        const redraw = () => requestAnimationFrame(() => drawSketch(links, outlines, root, edges));
+        // Several images often finish in the same frame; draw once for all of them.
+        let pending = 0;
+        const redraw = () => {
+            pending ||= requestAnimationFrame(() => {
+                pending = 0;
+                drawSketch(links, outlines, root, edges);
+            });
+        };
         this.resizeObserver = new ResizeObserver(redraw);
         this.resizeObserver.observe(root);
-        root.querySelectorAll("img").forEach((img) => img.addEventListener("load", redraw));
+        root.addEventListener("load", redraw, true); // load doesn't bubble; capture it for thumbnails added later too
     }
 
     /** Clear the view and start a new root element; call only once the data is ready so renders don't interleave. */
@@ -336,8 +343,12 @@ class CompassModal extends Modal implements HoverParent {
             title.createSpan({ cls: "compass-card-alias-sep", text: " / " });
             title.createSpan({ cls: "compass-card-alias", text: alias });
         }
-        const src = thumbnail && file ? await imageSrc(this.app, file) : undefined;
-        if (src) el.createEl("img", { attr: { src, loading: "lazy" } });
+        // Thumbnails fill in after the cards are shown: rendering an Excalidraw drawing takes 0.1-0.2 s.
+        if (thumbnail && file) {
+            void imageSrc(this.app, file).then((src) => {
+                if (src) el.createEl("img", { attr: { src, loading: "lazy" } });
+            });
+        }
         const center = this.center;
         const sourcePath = center instanceof TFile ? center.path : "";
         el.onclick = async () => {
@@ -562,13 +573,22 @@ function excalidrawAPI(): ExcalidrawAutomate | undefined {
 
 // Rendered drawings as blob URLs, keyed by path and mtime so edits re-render. Rendering takes ~0.2 s per drawing.
 const drawingCache = new Map<string, string>();
+// Drawings render one at a time, as they did when cards waited for their thumbnails.
+let drawingQueue = Promise.resolve();
 
 async function drawingSrc(file: TFile): Promise<string | undefined> {
     const key = `${file.path}:${file.stat.mtime}`;
-    const cached = drawingCache.get(key);
-    if (cached) return cached;
+    if (drawingCache.has(key)) return drawingCache.get(key);
+    const turn = drawingQueue;
+    let release = () => {};
+    drawingQueue = new Promise((r) => (release = r));
+    await turn;
     const global = excalidrawAPI();
-    if (!global) return undefined;
+    // Another card may have rendered the same drawing while this one waited.
+    if (drawingCache.has(key) || !global) {
+        release();
+        return drawingCache.get(key);
+    }
     const ea = global.getAPI();
     try {
         const svg = await ea.createSVG(file.path, false, { withBackground: false, withTheme: true, isMask: false });
@@ -585,6 +605,7 @@ async function drawingSrc(file: TFile): Promise<string | undefined> {
         return undefined;
     } finally {
         ea.destroy();
+        release();
     }
 }
 
@@ -595,6 +616,22 @@ type Box = { l: number; r: number; t: number; b: number; cx: number; cy: number 
  * Jitter is seeded per note so redraws don't shimmer.
  */
 function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLElement, edges: Edge[]) {
+    // Measure everything before touching the SVGs: a read after an SVG write forces a fresh layout of the whole
+    // overlay, which made a redraw of ~70 cards take ~0.85 s.
+    const g = root.getBoundingClientRect();
+    const k = g.width / root.offsetWidth || 1; // undo the pan/zoom scale: the SVGs live inside the transformed root
+    const width = String(root.scrollWidth), height = String(root.scrollHeight);
+    const groups = Array.from(root.querySelectorAll<HTMLElement>(".compass-area:not(.compass-center)"));
+    const cards = Array.from(root.querySelectorAll<HTMLElement>(".compass-card"));
+    const boxes = new Map<HTMLElement, Box>();
+    for (const el of [...groups, ...cards]) {
+        const r = el.getBoundingClientRect();
+        const l = (r.left - g.left) / k, t = (r.top - g.top) / k, w = r.width / k, h = r.height / k;
+        boxes.set(el, { l, r: l + w, t, b: t + h, cx: l + w / 2, cy: t + h / 2 });
+    }
+    const sizes = new Map(cards.map((el) => [el, [el.offsetWidth, el.offsetHeight]] as const)); // layout size, before rotation
+    const box = (el: HTMLElement) => boxes.get(el)!;
+
     links.empty();
     outlines.empty();
     const defs = links.createSvg("defs");
@@ -604,22 +641,15 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
         });
         marker.createSvg("path", { cls: ["compass-arrow", `compass-link-${area}`], attr: { d: "M 1 1 L 9 5 L 1 9" } });
     }
-    const g = root.getBoundingClientRect();
-    const k = g.width / root.offsetWidth || 1; // undo the pan/zoom scale: the SVGs live inside the transformed root
     for (const svg of [links, outlines]) {
-        svg.setAttribute("width", String(root.scrollWidth));
-        svg.setAttribute("height", String(root.scrollHeight));
+        svg.setAttribute("width", width);
+        svg.setAttribute("height", height);
     }
-    const box = (el: HTMLElement): Box => {
-        const r = el.getBoundingClientRect();
-        const l = (r.left - g.left) / k, t = (r.top - g.top) / k, w = r.width / k, h = r.height / k;
-        return { l, r: l + w, t, b: t + h, cx: l + w / 2, cy: t + h / 2 };
-    };
 
-    root.querySelectorAll<HTMLElement>(".compass-area:not(.compass-center)").forEach((el) => {
+    groups.forEach((el) => {
         outlines.createSvg("path", { cls: "compass-sketch-group", attr: { d: roughRect(rng(hash(el.className)), box(el), 1) } });
     });
-    root.querySelectorAll<HTMLElement>(".compass-card").forEach((el) => {
+    cards.forEach((el) => {
         const cls = [el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card", ...["is-unresolved", "is-tag"].filter((c) => el.hasClass(c))];
         const j = rng(hash(el.dataset.path ?? ""));
         if (el.dataset.rot === undefined) {
@@ -628,14 +658,14 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
         }
         // Rotated label: outline its unrotated layout box around the shared center, then rotate the path the same way.
         const { cx, cy } = box(el);
-        const w = el.offsetWidth / 2, h = el.offsetHeight / 2;
+        const [w, h] = sizes.get(el)!.map((x) => x / 2);
         const unrotated = { l: cx - w, r: cx + w, t: cy - h, b: cy + h, cx, cy };
         outlines.createSvg("path", { cls, attr: { d: roughRect(j, unrotated, 1), transform: `rotate(${el.dataset.rot} ${cx} ${cy})` } });
     });
 
     /** For a rotated label, the midpoint of its inner (toward the center) or outer end. */
     const labelEnd = (el: HTMLElement, b: Box, outer: boolean): [number, number] => {
-        const a = Number(el.dataset.angle), d = (el.offsetWidth / 2) * (outer ? 1 : -1);
+        const a = Number(el.dataset.angle), d = (sizes.get(el)![0] / 2) * (outer ? 1 : -1);
         return [b.cx + d * Math.cos(a), b.cy + d * Math.sin(a)];
     };
 
