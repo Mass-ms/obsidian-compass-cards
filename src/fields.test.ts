@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { firstImageRef, parseDirectionFields } from "./fields";
+import { embedRefs, parseDirectionFields } from "./fields";
 
 const note = `本文 [[本文中のリンク]]
 ---
@@ -26,8 +26,14 @@ assert.deepEqual(inline.get("西"), ["前提"]);
 assert.deepEqual(inline.get("類"), ["似たもの"]);
 assert.deepEqual(inline.get("対"), ["X"]);
 
-assert.deepEqual(firstImageRef("![[drawing.excalidraw]]\n![[pic 1.png|200]]"), { kind: "wiki", target: "pic 1.png" });
-assert.deepEqual(firstImageRef("text ![alt](https://x.test/a.jpg \"t\") ![[b.png]]"), { kind: "url", target: "https://x.test/a.jpg" });
-assert.equal(firstImageRef("no images [[link]]"), null);
+assert.deepEqual(embedRefs("![[drawing.excalidraw]]\n![[pic 1.png|200]]"), [
+    { kind: "wiki", target: "drawing.excalidraw" },
+    { kind: "wiki", target: "pic 1.png" },
+]);
+assert.deepEqual(embedRefs("text ![alt](https://x.test/a.jpg \"t\") ![[b.png]]"), [
+    { kind: "url", target: "https://x.test/a.jpg" },
+    { kind: "wiki", target: "b.png" },
+]);
+assert.deepEqual(embedRefs("no images [[link]]"), []);
 
 console.log("fields: ok");

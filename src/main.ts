@@ -1,5 +1,5 @@
 import { App, MarkdownView, Modal, Plugin, TFile, getLinkpath } from "obsidian";
-import { DIRECTIONS, Direction, INVERSE, firstImageRef, parseDirectionFields } from "./fields";
+import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, embedRefs, parseDirectionFields } from "./fields";
 
 const AREA: Record<Direction, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar" };
 
@@ -19,6 +19,11 @@ export default class CompassCardsPlugin extends Plugin {
                 return true;
             },
         });
+    }
+
+    onunload() {
+        drawingCache.forEach((url) => URL.revokeObjectURL(url));
+        drawingCache.clear();
     }
 }
 
@@ -166,14 +171,66 @@ async function fieldsOf(app: App, file: TFile) {
     return file.extension === "md" ? parseDirectionFields(await readText(app, file)) : new Map<Direction, string[]>();
 }
 
+/** Thumbnail for a card: the note's own drawing if it is an Excalidraw file, else its first image or embedded drawing. */
 async function imageSrc(app: App, file: TFile): Promise<string | undefined> {
     if (file.extension !== "md") return undefined;
-    const ref = firstImageRef(await readText(app, file));
-    if (!ref) return undefined;
-    // shortcut: relative markdown image paths are not resolved; only http(s) URLs and wiki embeds.
-    if (ref.kind === "url") return /^https?:\/\//.test(ref.target) ? ref.target : undefined;
-    const img = app.metadataCache.getFirstLinkpathDest(ref.target, file.path);
-    return img ? app.vault.getResourcePath(img) : undefined;
+    if (isDrawing(app, file)) return drawingSrc(file);
+    for (const ref of embedRefs(await readText(app, file))) {
+        // shortcut: relative markdown image paths are not resolved; only http(s) URLs and wiki embeds.
+        if (ref.kind === "url") {
+            if (/^https?:\/\//.test(ref.target)) return ref.target;
+            continue;
+        }
+        const target = app.metadataCache.getFirstLinkpathDest(ref.target, file.path);
+        if (!target) continue;
+        if (IMAGE_EXT.test(target.name)) return app.vault.getResourcePath(target);
+        if (target.extension === "md" && isDrawing(app, target)) return drawingSrc(target);
+    }
+    return undefined;
+}
+
+type ExcalidrawAutomate = {
+    getAPI(): ExcalidrawAutomate;
+    createSVG(path: string, embedFont?: boolean, exportSettings?: object): Promise<SVGSVGElement>;
+    destroy(): void;
+};
+
+// Same check Excalidraw makes for .md drawings (its `excalidraw-plugin` frontmatter key), without needing its API.
+function isDrawing(app: App, file: TFile) {
+    return app.metadataCache.getFileCache(file)?.frontmatter?.["excalidraw-plugin"] !== undefined;
+}
+
+/** The Excalidraw plugin's automation API, if that plugin is enabled. */
+function excalidrawAPI(): ExcalidrawAutomate | undefined {
+    return (window as unknown as { ExcalidrawAutomate?: ExcalidrawAutomate }).ExcalidrawAutomate;
+}
+
+// Rendered drawings as blob URLs, keyed by path and mtime so edits re-render. Rendering takes ~0.2 s per drawing.
+const drawingCache = new Map<string, string>();
+
+async function drawingSrc(file: TFile): Promise<string | undefined> {
+    const key = `${file.path}:${file.stat.mtime}`;
+    const cached = drawingCache.get(key);
+    if (cached) return cached;
+    const global = excalidrawAPI();
+    if (!global) return undefined;
+    const ea = global.getAPI();
+    try {
+        const svg = await ea.createSVG(file.path, false, { withBackground: false, withTheme: true, isMask: false });
+        const url = URL.createObjectURL(new Blob([svg.outerHTML], { type: "image/svg+xml" }));
+        for (const [k, old] of drawingCache) {
+            if (k.startsWith(`${file.path}:`)) {
+                URL.revokeObjectURL(old);
+                drawingCache.delete(k);
+            }
+        }
+        drawingCache.set(key, url);
+        return url;
+    } catch {
+        return undefined;
+    } finally {
+        ea.destroy();
+    }
 }
 
 type Box = { l: number; r: number; t: number; b: number; cx: number; cy: number };

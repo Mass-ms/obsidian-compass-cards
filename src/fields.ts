@@ -24,17 +24,12 @@ export function parseDirectionFields(text: string): Map<Direction, string[]> {
     return out;
 }
 
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
+export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;
 const EMBED = /!\[\[([^\]|#]+)[^\]]*\]\]|!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)/g;
 
-/** The first image in a note: a wiki embed of an image file, or a markdown image URL. */
-export function firstImageRef(text: string): { kind: "wiki" | "url"; target: string } | null {
-    for (const m of text.matchAll(EMBED)) {
-        if (m[1] !== undefined) {
-            if (IMAGE_EXT.test(m[1].trim())) return { kind: "wiki", target: m[1].trim() };
-        } else {
-            return { kind: "url", target: m[2] };
-        }
-    }
-    return null;
+export type EmbedRef = { kind: "wiki" | "url"; target: string };
+
+/** Every embed in a note, in order: wiki embeds (`![[x]]`, any file type) and markdown image URLs. */
+export function embedRefs(text: string): EmbedRef[] {
+    return [...text.matchAll(EMBED)].map((m) => (m[1] !== undefined ? { kind: "wiki", target: m[1].trim() } : { kind: "url", target: m[2] }));
 }
