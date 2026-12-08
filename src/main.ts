@@ -1,5 +1,5 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, MarkdownView, Modal, Plugin, TFile, getAllTags, getLinkpath } from "obsidian";
-import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, embedRefs, parseDirectionFields } from "./fields";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, MarkdownView, Menu, Modal, Plugin, TFile, getAllTags, getLinkpath } from "obsidian";
+import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
 /** Direction groups plus "リンク": plain links and backlinks that carry no direction field. */
 type Group = Direction | "リンク";
@@ -319,7 +319,45 @@ class CompassModal extends Modal {
                 void this.render();
             }
         };
+        if (!isCenter) {
+            el.oncontextmenu = (e) => {
+                e.preventDefault();
+                void this.relationMenu(e, file);
+            };
+        }
         return el;
+    }
+
+    /** Right-click on a card: set or change how it relates to the center, or drop the relation. */
+    private async relationMenu(e: MouseEvent, file: TFile) {
+        const n = await neighbours(this.app, this.center);
+        const current = DIRECTIONS.find((d) => n.get(d)?.includes(file));
+        const menu = new Menu();
+        for (const [name, hint] of FIELD_HINTS) {
+            const d = DIRECTIONS.find((x) => x === name);
+            if (d) menu.addItem((i) => i.setTitle(`${d}:: ${hint}`).setChecked(d === current).onClick(() => void this.relate(file, d)));
+        }
+        if (current) {
+            menu.addSeparator();
+            menu.addItem((i) => i.setTitle("関係を外す").setIcon("unlink").onClick(() => void this.relate(file, null)));
+        }
+        menu.showAtPosition({ x: e.clientX, y: e.clientY });
+    }
+
+    /**
+     * Make `file` relate to the center as `dir` (null: no relation). Fields stay in whichever note states them, so a
+     * relation written in `file` is rewritten there as the inverse; a new relation goes into the center note.
+     */
+    private async relate(file: TFile, dir: Direction | null) {
+        const center = this.center;
+        const pointsAt = (from: TFile, to: TFile) => (linkpath: string) => this.app.metadataCache.getFirstLinkpathDest(linkpath, from.path)?.path === to.path;
+        const inCenter = await editNote(this.app, center, (t) => refileLink(t, pointsAt(center, file), dir));
+        const inFile = file.extension === "md" && (await editNote(this.app, file, (t) => refileLink(t, pointsAt(file, center), dir && INVERSE[dir])));
+        if (dir && !inCenter && !inFile) {
+            const link = `[[${this.app.metadataCache.fileToLinktext(file, center.path, true)}]]`;
+            await editNote(this.app, center, (t) => ({ text: addLink(t, dir, link), found: true }));
+        }
+        void this.render();
     }
 }
 
@@ -376,6 +414,33 @@ function openEditors(app: App) {
 /** Note text, preferring an open editor's unsaved content over the saved file. */
 async function readText(app: App, file: TFile) {
     return openEditors(app).get(file.path) ?? app.vault.cachedRead(file);
+}
+
+/**
+ * Rewrite a note with `edit` (which works on LF text) and return its `found`. An open note is edited through its
+ * editor, so unsaved typing isn't overwritten and the change can be undone; otherwise the file is rewritten atomically.
+ */
+async function editNote(app: App, file: TFile, edit: (text: string) => { text: string; found: boolean }) {
+    const view = app.workspace.getLeavesOfType("markdown").map((l) => l.view).find((v): v is MarkdownView => v instanceof MarkdownView && v.file?.path === file.path);
+    if (view) {
+        const ed = view.editor, old = ed.getValue();
+        const { text, found } = edit(old);
+        // Replace only the changed span so the cursor and scroll position elsewhere stay put.
+        let s = 0, e = 0;
+        while (s < old.length && old[s] === text[s]) s++;
+        while (e < old.length - s && e < text.length - s && old[old.length - 1 - e] === text[text.length - 1 - e]) e++;
+        if (text !== old) ed.replaceRange(text.slice(s, text.length - e), ed.offsetToPos(s), ed.offsetToPos(old.length - e));
+        return found;
+    }
+    const apply = (raw: string) => {
+        const lf = raw.replace(/\r\n/g, "\n");
+        const r = edit(lf);
+        return { found: r.found, changed: r.text !== lf, text: lf === raw ? r.text : r.text.replace(/\n/g, "\r\n") };
+    };
+    // Check before writing: a note with nothing to change keeps its mtime and doesn't sync.
+    const dry = apply(await app.vault.read(file));
+    if (dry.changed) await app.vault.process(file, (raw) => apply(raw).text);
+    return dry.found;
 }
 
 async function fieldsOf(app: App, file: TFile) {

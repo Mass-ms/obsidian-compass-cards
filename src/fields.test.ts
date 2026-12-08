@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { embedRefs, parseDirectionFields } from "./fields";
+import { addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
 const note = `本文 [[本文中のリンク]]
 ---
@@ -35,5 +35,26 @@ assert.deepEqual(embedRefs("text ![alt](https://x.test/a.jpg \"t\") ![[b.png]]")
     { kind: "wiki", target: "b.png" },
 ]);
 assert.deepEqual(embedRefs("no images [[link]]"), []);
+
+const isX = (lp: string) => lp === "X";
+const footer = "本文\n\n---\n北:: [[A]], [[X]]\n東:: [[B]]\n";
+// Line field: X leaves 北 and joins 東; the other links stay.
+assert.deepEqual(refileLink(footer, isX, "東"), { text: "本文\n\n---\n北:: [[A]]\n東:: [[B]], [[X]]\n", found: true });
+assert.deepEqual(refileLink("---\n北:: [[X|別名]], [[A]]\n", isX, "南"), { text: "---\n北:: [[A]]\n南:: [[X|別名]]\n", found: true });
+assert.deepEqual(refileLink("---\n- 北:: [[X]]\n", isX, null), { text: "---\n- 北::\n", found: true });
+assert.deepEqual(refileLink(footer, isX, "北"), { text: footer, found: true });
+assert.deepEqual(refileLink(footer, (lp) => lp === "Y", "北"), { text: footer, found: false });
+// Inline field: direction changes in place, or unwraps to the bare link.
+assert.deepEqual(refileLink("前(北::[[X]])後", isX, "類"), { text: "前(類::[[X]])後", found: true });
+assert.deepEqual(refileLink("前(北:: [[X]])後", isX, null), { text: "前[[X]]後", found: true });
+// An inline field on a line field's line belongs to the inline field only.
+assert.equal(refileLink("西:: [[A]] (類::[[X]])\n", isX, null).text, "西:: [[A]] [[X]]\n");
+// addLink: existing line, empty line, after the last field, new footer (not the frontmatter's closing rule).
+assert.equal(addLink("---\n東:: [[B]]\n", "東", "[[X]]"), "---\n東:: [[B]], [[X]]\n");
+assert.equal(addLink("---\n東::\n北:: [[A]]\n", "東", "[[X]]"), "---\n東:: [[X]]\n北:: [[A]]\n");
+assert.equal(addLink("---\n北:: [[A]]\n", "対", "[[X]]"), "---\n北:: [[A]]\n対:: [[X]]\n");
+assert.equal(addLink("本文\n", "対", "[[X]]"), "本文\n\n---\n対:: [[X]]\n");
+assert.equal(addLink("本文\n\n---\n", "対", "[[X]]"), "本文\n\n---\n対:: [[X]]\n");
+assert.equal(addLink("---\ntags: a\n---\n", "対", "[[X]]"), "---\ntags: a\n---\n\n---\n対:: [[X]]\n");
 
 console.log("fields: ok");

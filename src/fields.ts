@@ -33,3 +33,70 @@ export type EmbedRef = { kind: "wiki" | "url"; target: string };
 export function embedRefs(text: string): EmbedRef[] {
     return [...text.matchAll(EMBED)].map((m) => (m[1] !== undefined ? { kind: "wiki", target: m[1].trim() } : { kind: "url", target: m[2] }));
 }
+
+export type LinkTest = (linkpath: string) => boolean;
+type Refiled = { text: string; found: boolean };
+const SEP_BEFORE = /[ \t]*[,，、][ \t]*$/;
+const SEP_AFTER = /^[ \t]*[,，、][ \t]*/;
+
+/**
+ * Re-file every direction-field link to the target under `dir`, or with `dir` null drop the relation (LF text only).
+ * Inline fields change their direction in place, or unwrap to the bare link so the sentence keeps it.
+ * A link in a whole-line field leaves that line (an emptied field stays as `北::`) and joins `dir`'s line.
+ * `found` says whether any field pointed at the target, including one already filed under `dir`.
+ */
+export function refileLink(text: string, isTarget: LinkTest, dir: Direction | null): Refiled {
+    let found = false;
+    let moved: string | undefined;
+    const hits = (value: string) => [...value.matchAll(WIKILINK)].filter((l) => isTarget(l[1].trim()));
+
+    text = text.replace(FIELD_LINE, (m, d: Direction, value: string) => {
+        // Links inside an inline field on this line are handled below; mask them so only the line's own links count.
+        const own = hits(value.replace(FIELD_INLINE, (x) => " ".repeat(x.length)));
+        if (!own.length) return m;
+        found = true;
+        if (d === dir) return m;
+        moved ??= own[0][0];
+        for (const l of own.reverse()) {
+            const s = l.index!, e = s + l[0].length;
+            const before = value.slice(0, s).match(SEP_BEFORE)?.[0].length ?? 0;
+            const after = before ? 0 : (value.slice(e).match(SEP_AFTER)?.[0].length ?? 0);
+            value = value.slice(0, s - before) + value.slice(e + after);
+        }
+        return `${m.slice(0, m.indexOf(`${d}::`))}${d}::${value.trimEnd()}`;
+    });
+
+    // shortcut: an inline field holding several links moves as a whole; none in the vault had more than one (2026-12).
+    text = text.replace(FIELD_INLINE, (m, d: Direction, value: string) => {
+        if (!hits(value).length) return m;
+        found = true;
+        if (d === dir) return m;
+        return dir ? `${m[0]}${dir}::${value}${m[m.length - 1]}` : value.trim();
+    });
+
+    return { text: dir && moved ? addLink(text, dir, moved) : text, found };
+}
+
+/**
+ * Add `link` under `dir`: appended to the first `dir::` line, else on a new line after the last field line,
+ * else in a new `---` footer at the end of the note (LF text only).
+ */
+export function addLink(text: string, dir: Direction, link: string): string {
+    const lines = [...text.matchAll(FIELD_LINE)];
+    const same = lines.find((m) => m[1] === dir);
+    if (same) {
+        const value = same[2].trimEnd();
+        const line = value.trim() ? `${same[0].slice(0, same[0].length - same[2].length)}${value}, ${link}` : `${same[0].trimEnd()} ${link}`;
+        return text.slice(0, same.index) + line + text.slice(same.index! + same[0].length);
+    }
+    const last = lines[lines.length - 1];
+    if (last) {
+        const end = last.index! + last[0].length;
+        return `${text.slice(0, end)}\n${dir}:: ${link}${text.slice(end)}`;
+    }
+    const body = text.replace(/\s+$/, "");
+    // A trailing `---` only counts as the footer rule if it isn't the frontmatter's closing line.
+    const fmEnd = body.startsWith("---\n") ? body.indexOf("\n---", 3) : -1;
+    const hasRule = /(^|\n)---$/.test(body) && body.length - 3 > fmEnd + 1;
+    return `${body}${hasRule ? "" : `${body ? "\n\n" : ""}---`}\n${dir}:: ${link}\n`;
+}
