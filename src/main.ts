@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, parseInfoLinks, refileLink } from "./fields";
 
 /** Direction groups plus "情報" (sources), "リンク" (plain links and backlinks that carry no field) and "タグ". */
@@ -30,6 +30,20 @@ export default class CompassCardsPlugin extends Plugin {
                 if (!file) return false;
                 if (!checking) new CompassModal(this.app, file).open();
                 return true;
+            },
+        });
+        this.registerView(VIEW_TYPE, (leaf) => new CompassView(leaf));
+        this.addCommand({
+            id: "open-sidebar",
+            name: "Open compass view in sidebar",
+            callback: async () => {
+                const ws = this.app.workspace;
+                let leaf: WorkspaceLeaf | null = ws.getLeavesOfType(VIEW_TYPE)[0] ?? null;
+                if (!leaf) {
+                    leaf = ws.getRightLeaf(false);
+                    await leaf?.setViewState({ type: VIEW_TYPE });
+                }
+                if (leaf) void ws.revealLeaf(leaf);
             },
         });
         // Ctrl+hover over a card shows the core page preview (togglable in Settings → Page preview).
@@ -69,8 +83,79 @@ let lastShowBases = true;
 type Edge = { from: HTMLElement; to: HTMLElement; area: string; shape: "compass" | "straight" };
 type RingNode = { node: Node; area: string; parent?: RingNode; el?: HTMLElement };
 
-class CompassModal extends Modal implements HoverParent {
+/** The overlay: the board in a modal, closed by the open command's own hotkey too. */
+class CompassModal extends Modal {
+    private board: CompassBoard | null = null;
+
+    constructor(app: App, private center: Node) {
+        super(app);
+    }
+
+    onOpen() {
+        this.modalEl.addClass("compass-cards-modal");
+        this.modalEl.createDiv({ cls: "compass-title", text: "Compass Cards" });
+        // App hotkeys don't reach an open modal, so bind the open command's own hotkeys here to close it (a toggle).
+        const hm = (this.app as unknown as { hotkeyManager: { getHotkeys(id: string): Hotkey[] | undefined; getDefaultHotkeys(id: string): Hotkey[] | undefined } }).hotkeyManager;
+        for (const hk of hm.getHotkeys("compass-cards:open") ?? hm.getDefaultHotkeys("compass-cards:open") ?? []) {
+            this.scope.register(hk.modifiers, hk.key, () => {
+                this.close();
+                return false;
+            });
+        }
+        this.board = new CompassBoard(this.app, this.center, this.modalEl, this.contentEl, () => this.close());
+        this.board.open();
+    }
+
+    onClose() {
+        this.board?.destroy();
+    }
+}
+
+const VIEW_TYPE = "compass-cards";
+
+/** The board in a sidebar tab; its center follows the note opened in the workspace. */
+class CompassView extends ItemView {
+    private board: CompassBoard | null = null;
+
+    getViewType() {
+        return VIEW_TYPE;
+    }
+
+    getDisplayText() {
+        return "Compass Cards";
+    }
+
+    getIcon() {
+        return "compass";
+    }
+
+    async onOpen() {
+        this.contentEl.addClass("compass-cards-view");
+        this.registerEvent(this.app.workspace.on("file-open", (file) => file && this.show(file)));
+        const file = this.app.workspace.getActiveFile();
+        if (file) this.show(file);
+    }
+
+    async onClose() {
+        this.board?.destroy();
+    }
+
+    private show(file: TFile) {
+        if (this.board) return this.board.show(file);
+        const canvas = this.contentEl.createDiv({ cls: "compass-canvas" });
+        // Opening a note from the sidebar leaves the sidebar as it is, so there is nothing to close.
+        this.board = new CompassBoard(this.app, file, this.contentEl, canvas, () => {});
+        this.board.open();
+    }
+}
+
+/**
+ * The compass itself: view buttons in `hostEl`, the pan/zoom cards in `canvasEl`.
+ * `close` runs after a center card opens its note or tag search.
+ */
+class CompassBoard implements HoverParent {
     hoverPopover: HoverPopover | null = null;
+    private canvasObserver: ResizeObserver | null = null;
     private resizeObserver: ResizeObserver | null = null;
     private grid: HTMLElement | null = null;
     private view = { x: 0, y: 0, k: 1 };
@@ -91,14 +176,10 @@ class CompassModal extends Modal implements HoverParent {
     private showBases = lastShowBases;
     private basesButton: HTMLElement | null = null;
 
-    constructor(app: App, private center: Node) {
-        super(app);
-    }
+    constructor(private app: App, private center: Node, private hostEl: HTMLElement, private canvasEl: HTMLElement, private close: () => void) {}
 
-    onOpen() {
-        this.modalEl.addClass("compass-cards-modal");
-        this.modalEl.createDiv({ cls: "compass-title", text: "Compass Cards" });
-        const bar = this.modalEl.createDiv({ cls: "compass-modes" });
+    open() {
+        const bar = this.hostEl.createDiv({ cls: "compass-modes" });
         for (const [mode, label] of MODES) {
             const b = bar.createEl("button", { text: label });
             b.onclick = () => {
@@ -128,15 +209,7 @@ class CompassModal extends Modal implements HoverParent {
             this.showBases = lastShowBases = !this.showBases;
             void this.render();
         };
-        // App hotkeys don't reach an open modal, so bind the open command's own hotkeys here to close it (a toggle).
-        const hm = (this.app as unknown as { hotkeyManager: { getHotkeys(id: string): Hotkey[] | undefined; getDefaultHotkeys(id: string): Hotkey[] | undefined } }).hotkeyManager;
-        for (const hk of hm.getHotkeys("compass-cards:open") ?? hm.getDefaultHotkeys("compass-cards:open") ?? []) {
-            this.scope.register(hk.modifiers, hk.key, () => {
-                this.close();
-                return false;
-            });
-        }
-        const nav = this.modalEl.createDiv({ cls: "compass-modes compass-nav" });
+        const nav = this.hostEl.createDiv({ cls: "compass-modes compass-nav" });
         this.backButton = nav.createEl("button", { attr: { "aria-label": "戻る" } });
         setIcon(this.backButton, "arrow-left");
         this.backButton.onclick = () => this.step(-1);
@@ -144,12 +217,32 @@ class CompassModal extends Modal implements HoverParent {
         setIcon(this.forwardButton, "arrow-right");
         this.forwardButton.onclick = () => this.step(1);
         this.history = [this.center];
-        this.enablePanZoom(this.contentEl);
+        this.enablePanZoom(this.canvasEl);
+        // A sidebar can be resized, or hidden (zero size) when the cards are laid out; fit again when it changes.
+        this.canvasObserver = new ResizeObserver(() => this.fit());
+        this.canvasObserver.observe(this.canvasEl);
         void this.render();
     }
 
-    onClose() {
+    destroy() {
         this.resizeObserver?.disconnect();
+        this.canvasObserver?.disconnect();
+    }
+
+    /** Make `node` the center unless it already is (the sidebar calls this whenever a note is opened). */
+    show(node: Node) {
+        if (nodeKey(node) !== nodeKey(this.center)) this.go(node);
+    }
+
+    /** Zoom to fit (never above 100%), centered. */
+    private fit() {
+        const root = this.grid;
+        const vw = this.canvasEl.clientWidth, vh = this.canvasEl.clientHeight;
+        if (!root || !vw || !vh) return;
+        const k = Math.min(1, vw / root.offsetWidth, vh / root.offsetHeight);
+        this.homeView = { x: (vw - root.offsetWidth * k) / 2, y: (vh - root.offsetHeight * k) / 2, k };
+        this.view = { ...this.homeView };
+        this.applyView();
     }
 
     /** Wheel zooms around the cursor, dragging the background pans, double-click goes back to the initial view. */
@@ -203,12 +296,7 @@ class CompassModal extends Modal implements HoverParent {
         const links = root.createSvg("svg", { cls: "compass-links" });
         const outlines = root.createSvg("svg", { cls: "compass-outlines" });
 
-        // Start zoomed to fit (never above 100%), centered.
-        const vw = this.contentEl.clientWidth, vh = this.contentEl.clientHeight;
-        const k = Math.min(1, vw / root.offsetWidth, vh / root.offsetHeight);
-        this.homeView = { x: (vw - root.offsetWidth * k) / 2, y: (vh - root.offsetHeight * k) / 2, k };
-        this.view = { ...this.homeView };
-        this.applyView();
+        this.fit();
 
         // Images load after layout and shift the cards, so redraw whenever the root changes size.
         // Several images often finish in the same frame; draw once for all of them.
@@ -227,8 +315,8 @@ class CompassModal extends Modal implements HoverParent {
     /** Clear the view and start a new root element; call only once the data is ready so renders don't interleave. */
     private newRoot(cls: string) {
         this.resizeObserver?.disconnect();
-        this.contentEl.empty();
-        this.grid = this.contentEl.createDiv({ cls });
+        this.canvasEl.empty();
+        this.grid = this.canvasEl.createDiv({ cls });
         return this.grid;
     }
 

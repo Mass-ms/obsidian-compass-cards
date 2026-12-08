@@ -9,13 +9,24 @@
     --compass-font: "Excalifont", "Virgil", "Xiaolai", var(--font-interface);
 }
 
-.compass-cards-modal .modal-content {
+/* Sidebar tab: buttons on top (they wrap in a narrow sidebar), the cards fill the rest. */
+.compass-cards-view {
+    display: flex;
+    flex-direction: column;
+    --compass-font: "Excalifont", "Virgil", "Xiaolai", var(--font-interface);
+}
+.compass-cards-view .compass-modes { position: static; order: -1; flex-wrap: wrap; padding: 8px 8px 0; }
+.compass-cards-view .compass-canvas { flex: 1; min-height: 0; }
+/* In the top-right tab group the window controls sit over the top of the view; start below them. */
+.workspace-tabs.mod-top-right-space .compass-cards-view { padding-top: var(--header-height); }
+
+.compass-cards-modal .modal-content, .compass-cards-view .compass-canvas {
     height: 100%;
     overflow: hidden;
     cursor: grab;
     touch-action: none;
 }
-.compass-cards-modal .modal-content.is-panning { cursor: grabbing; }
+.compass-cards-modal .modal-content.is-panning, .compass-cards-view .compass-canvas.is-panning { cursor: grabbing; }
 
 .compass-grid {
     position: relative;
