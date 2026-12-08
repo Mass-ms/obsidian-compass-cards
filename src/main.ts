@@ -614,7 +614,7 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
         outlines.createSvg("path", { cls: "compass-sketch-group", attr: { d: roughRect(rng(hash(el.className)), box(el), 1) } });
     });
     root.querySelectorAll<HTMLElement>(".compass-card").forEach((el) => {
-        const cls = [el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card", ...(el.hasClass("is-unresolved") ? ["is-unresolved"] : [])];
+        const cls = [el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card", ...["is-unresolved", "is-tag"].filter((c) => el.hasClass(c))];
         const j = rng(hash(el.dataset.path ?? ""));
         if (el.dataset.rot === undefined) {
             outlines.createSvg("path", { cls, attr: { d: roughRect(j, box(el), 2) } });

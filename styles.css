@@ -75,6 +75,7 @@
 }
 .compass-sketch-card { stroke: #1e1e1e; stroke-width: 1; }
 .compass-sketch-center { stroke: #6965db; stroke-width: 1.6; }
+.compass-sketch-center.is-tag { stroke: #f08c00; }
 .compass-sketch-group { stroke: #868e96; stroke-width: 1; stroke-dasharray: 8 6; }
 
 .compass-area {
