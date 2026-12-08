@@ -1,0 +1,17 @@
+{
+  "name": "obsidian-compass-cards",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs",
+    "test": "esbuild src/fields.test.ts --bundle --platform=node --log-level=warning --outfile=.test/fields.test.cjs && node .test/fields.test.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "obsidian": "latest",
+    "typescript": "^5.6.3"
+  },
+  "dependencies": {
+    "@types/node": "^26.6.11"
+  }
+}

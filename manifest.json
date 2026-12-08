@@ -1,0 +1,9 @@
+{
+  "id": "compass-cards",
+  "name": "Compass Cards",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.7",
+  "description": "Overlay that shows a note's 北/南/西/東/対/類 neighbours as cards.",
+  "author": "Mass-ms",
+  "isDesktopOnly": false
+}
