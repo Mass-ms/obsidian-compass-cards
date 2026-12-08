@@ -108,7 +108,10 @@
     background-color: var(--background-primary);
     cursor: pointer;
 }
-.compass-card:hover { background-color: var(--background-modifier-hover); }
+/* The hover colour is translucent; layer it over the opaque card colour so links behind the card stay hidden. */
+.compass-card:hover {
+    background: linear-gradient(var(--background-modifier-hover), var(--background-modifier-hover)), var(--background-primary);
+}
 .compass-card.is-center { width: 200px; }
 
 .compass-card-title {
