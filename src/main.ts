@@ -131,7 +131,13 @@ class CompassView extends ItemView {
 
     async onOpen() {
         this.contentEl.addClass("compass-cards-view");
-        this.registerEvent(this.app.workspace.on("file-open", (file) => file && this.show(file)));
+        this.registerEvent(this.app.workspace.on("file-open", (file) => {
+            // Follow notes opened in the main area only: a page preview (Hover Editor) opens the hovered note in a
+            // leaf of its own, and re-centering on it would redraw the board and close the preview. Those leaves
+            // report the main area as their root, so check where the leaf's view actually sits.
+            const leaf = this.app.workspace.activeLeaf;
+            if (file && leaf?.getRoot() === this.app.workspace.rootSplit && !leaf.view.containerEl.closest(".popover")) this.show(file);
+        }));
         const file = this.app.workspace.getActiveFile();
         if (file) this.show(file);
     }
