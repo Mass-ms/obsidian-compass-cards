@@ -24,7 +24,7 @@
     grid-template-areas:
         "similar north contrast"
         "west    center east"
-        ".       south  .";
+        "plain   south  .";
     gap: 48px 64px;
     align-items: center;
     justify-items: center;
@@ -66,6 +66,7 @@
 .compass-link-west, .compass-link-east { color: #1971c2; }
 .compass-link-contrast { color: #e03131; }
 .compass-link-similar { color: #6741d9; }
+.compass-link-plain { color: #868e96; stroke-dasharray: 5 4; }
 
 .compass-sketch-card, .compass-sketch-center, .compass-sketch-group {
     fill: none;
@@ -87,6 +88,7 @@
 .compass-east { grid-area: east; }
 .compass-contrast { grid-area: contrast; }
 .compass-similar { grid-area: similar; }
+.compass-plain { grid-area: plain; }
 
 .compass-label {
     margin-bottom: 6px;
@@ -227,3 +229,25 @@
     color: var(--text-muted);
     pointer-events: none;
 }
+
+/* Plain links grow downward and left, away from the center, in two-hop mode too. */
+.compass-plain .compass-area-body { flex-direction: column; }
+
+/* Tags of the center note, as small chips under its title. */
+.compass-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+}
+.compass-tag {
+    font-size: var(--font-ui-smaller);
+    color: var(--text-muted);
+    padding: 0 6px;
+    border: 1px dashed var(--background-modifier-border);
+    border-radius: 8px;
+}
+
+/* ::: suggestions */
+.compass-suggest-name { font-weight: 600; }
+.compass-suggest-hint { color: var(--text-muted); }

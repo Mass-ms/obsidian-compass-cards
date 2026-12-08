@@ -1,7 +1,10 @@
-import { App, Hotkey, MarkdownView, Modal, Plugin, TFile, getLinkpath } from "obsidian";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, MarkdownView, Modal, Plugin, TFile, getAllTags, getLinkpath } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, embedRefs, parseDirectionFields } from "./fields";
 
-const AREA: Record<Direction, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar" };
+/** Direction groups plus "リンク": plain links and backlinks that carry no direction field. */
+type Group = Direction | "リンク";
+const GROUPS: Group[] = [...DIRECTIONS, "リンク"];
+const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar", リンク: "plain" };
 
 // Paths run from the center outward; arrows follow the flow 北→南 (abstract→concrete) and 西→東 (premise→application).
 // 対/類 are symmetric, so they get no arrow.
@@ -19,6 +22,7 @@ export default class CompassCardsPlugin extends Plugin {
                 return true;
             },
         });
+        this.registerEditorSuggest(new DirectionSuggest(this.app));
     }
 
     onunload() {
@@ -32,6 +36,7 @@ const MODES: [Mode, string][] = [["compass", "方角"], ["radial", "同心円"]]
 // Remembered across openings (reset when the plugin reloads).
 let lastMode: Mode = "compass";
 let lastTwoHop = false;
+let lastShowLinks = true;
 
 /**
  * A link to draw: from a card to a related card; `area` is the relation of `to` as seen from `from`.
@@ -49,6 +54,8 @@ class CompassModal extends Modal {
     private twoHop = lastTwoHop;
     private modeButtons = new Map<Mode, HTMLElement>();
     private twoHopButton: HTMLElement | null = null;
+    private showLinks = lastShowLinks;
+    private linksButton: HTMLElement | null = null;
 
     constructor(app: App, private center: TFile) {
         super(app);
@@ -70,6 +77,11 @@ class CompassModal extends Modal {
         this.twoHopButton = bar.createEl("button", { text: "2ホップ" });
         this.twoHopButton.onclick = () => {
             this.twoHop = lastTwoHop = !this.twoHop;
+            void this.render();
+        };
+        this.linksButton = bar.createEl("button", { text: "リンク" });
+        this.linksButton.onclick = () => {
+            this.showLinks = lastShowLinks = !this.showLinks;
             void this.render();
         };
         // App hotkeys don't reach an open modal, so bind the open command's own hotkeys here to close it (a toggle).
@@ -130,6 +142,7 @@ class CompassModal extends Modal {
     private async render() {
         this.modeButtons.forEach((b, m) => b.toggleClass("is-active", m === this.mode));
         this.twoHopButton?.toggleClass("is-active", this.twoHop);
+        this.linksButton?.toggleClass("is-active", this.showLinks);
         const { root, edges } = this.mode === "compass" ? await this.buildCompass() : await this.buildRadial();
         const links = root.createSvg("svg", { cls: "compass-links" });
         const outlines = root.createSvg("svg", { cls: "compass-outlines" });
@@ -161,8 +174,9 @@ class CompassModal extends Modal {
         const seen = new Set([this.center.path]);
         const around = async (file: TFile, parent?: RingNode) => {
             const out: RingNode[] = [];
-            const n = await neighbours(this.app, file);
-            for (const dir of DIRECTIONS) {
+            // Plain links only around the center: expanding them for every neighbour would swamp the two-hop view.
+            const n = await neighbours(this.app, file, !parent && this.showLinks);
+            for (const dir of GROUPS) {
                 for (const f of n.get(dir) ?? []) {
                     if (seen.has(f.path)) continue;
                     seen.add(f.path);
@@ -183,7 +197,7 @@ class CompassModal extends Modal {
         const root = this.newRoot("compass-grid");
         const centerCard = await this.card(root.createDiv({ cls: "compass-area compass-center" }), this.center, true);
         const edges: Edge[] = [];
-        for (const dir of DIRECTIONS) {
+        for (const dir of GROUPS) {
             const area = AREA[dir];
             const nodes = ring1.filter((n) => n.area === area);
             if (!nodes.length) continue;
@@ -279,6 +293,13 @@ class CompassModal extends Modal {
     private async card(parent: HTMLElement, file: TFile, isCenter: boolean, area = "center", thumbnail = true) {
         const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}`, attr: { "data-area": area, "data-path": file.path } });
         el.createDiv({ cls: "compass-card-title", text: file.basename });
+        if (isCenter) {
+            const tags = [...new Set(getAllTags(this.app.metadataCache.getFileCache(file) ?? {}) ?? [])];
+            if (tags.length) {
+                const row = el.createDiv({ cls: "compass-tags" });
+                tags.forEach((t) => row.createSpan({ cls: "compass-tag", text: t }));
+            }
+        }
         const src = thumbnail ? await imageSrc(this.app, file) : undefined;
         if (src) el.createEl("img", { attr: { src, loading: "lazy" } });
         el.onclick = () => {
@@ -294,10 +315,13 @@ class CompassModal extends Modal {
     }
 }
 
-/** Notes related to `center` by direction, from its own fields and from fields in notes that link to it. */
-async function neighbours(app: App, center: TFile): Promise<Map<Direction, TFile[]>> {
-    const result = new Map<Direction, TFile[]>(DIRECTIONS.map((d) => [d, []]));
-    const add = (dir: Direction, f: TFile | null) => {
+/**
+ * Notes related to `center` by direction, from its own fields and from fields in notes that link to it.
+ * With `withLinks`, the "リンク" group holds the remaining linked notes (links and backlinks, markdown only).
+ */
+async function neighbours(app: App, center: TFile, withLinks = false): Promise<Map<Group, TFile[]>> {
+    const result = new Map<Group, TFile[]>(GROUPS.map((d) => [d, []]));
+    const add = (dir: Group, f: TFile | null) => {
         const list = result.get(dir)!;
         if (f && f.path !== center.path && !list.includes(f)) list.push(f);
     };
@@ -313,6 +337,19 @@ async function neighbours(app: App, center: TFile): Promise<Map<Direction, TFile
         if (!src || src.path === center.path) continue;
         for (const [dir, links] of await fieldsOf(app, src)) {
             if (links.some((l) => resolve(l, src)?.path === center.path)) add(INVERSE[dir], src);
+        }
+    }
+
+    if (withLinks) {
+        // shortcut: plain links come from resolvedLinks, so unsaved edits show up only after Obsidian re-indexes the note.
+        const placed = new Set([...result.values()].flat().map((f) => f.path));
+        const linked = new Set(Object.keys(app.metadataCache.resolvedLinks[center.path] ?? {}));
+        sources.forEach((p) => {
+            if (app.metadataCache.resolvedLinks[p]?.[center.path]) linked.add(p);
+        });
+        for (const path of linked) {
+            const f = app.vault.getFileByPath(path);
+            if (f?.extension === "md" && !placed.has(path)) add("リンク", f);
         }
     }
     return result;
@@ -513,4 +550,44 @@ function roughRect(j: (a: number) => number, b: Box, passes: number) {
 function roughCurve(j: (a: number) => number, [x1, y1, c1x, c1y, c2x, c2y, x2, y2]: number[]) {
     const pass = (amount: number) => `M ${x1} ${y1} C ${c1x + j(amount)} ${c1y + j(amount)}, ${c2x + j(amount)} ${c2y + j(amount)}, ${x2} ${y2}`;
     return `${pass(3)} ${pass(7)}`;
+}
+
+const FIELD_HINTS: [string, string][] = [
+    ["北", "抽象（親）"],
+    ["南", "具体（子）"],
+    ["西", "依存元（材料・前提）"],
+    ["東", "依存先（応用・発展）"],
+    ["対", "競合・対比"],
+    ["類", "類似"],
+    ["情報", "情報源"],
+];
+
+/**
+ * Typing `:::` offers the direction fields (filter by typing more, e.g. `:::抽象`).
+ * At the start of a line it inserts `北:: [[]]`, mid-sentence `(北::[[]])`, leaving the cursor inside the link.
+ */
+class DirectionSuggest extends EditorSuggest<[string, string]> {
+    onTrigger(cursor: EditorPosition, editor: Editor): EditorSuggestTriggerInfo | null {
+        const m = editor.getLine(cursor.line).slice(0, cursor.ch).match(/:::(\S*)$/);
+        if (!m) return null;
+        return { start: { line: cursor.line, ch: cursor.ch - m[0].length }, end: cursor, query: m[1] };
+    }
+
+    getSuggestions(ctx: EditorSuggestContext) {
+        return FIELD_HINTS.filter(([name, hint]) => (name + hint).includes(ctx.query));
+    }
+
+    renderSuggestion([name, hint]: [string, string], el: HTMLElement) {
+        el.createSpan({ text: `${name}::`, cls: "compass-suggest-name" });
+        el.createSpan({ text: ` ${hint}`, cls: "compass-suggest-hint" });
+    }
+
+    selectSuggestion([name]: [string, string]) {
+        const ctx = this.context;
+        if (!ctx) return;
+        const atLineStart = ctx.editor.getLine(ctx.start.line).slice(0, ctx.start.ch).trim() === "";
+        const text = atLineStart ? `${name}:: [[]]` : `(${name}::[[]])`;
+        ctx.editor.replaceRange(text, ctx.start, ctx.end);
+        ctx.editor.setCursor({ line: ctx.start.line, ch: ctx.start.ch + text.indexOf("[[") + 2 });
+    }
 }
