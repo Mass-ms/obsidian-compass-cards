@@ -214,3 +214,16 @@
     text-overflow: ellipsis;
 }
 .compass-card.is-label.is-flipped { text-align: right; }
+
+/* Plugin name, centered at the top of the overlay (outside the pan/zoom layer). */
+.compass-title {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 5;
+    font-family: var(--compass-font);
+    font-size: var(--font-ui-medium);
+    color: var(--text-muted);
+    pointer-events: none;
+}

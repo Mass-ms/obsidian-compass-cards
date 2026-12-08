@@ -56,6 +56,7 @@ class CompassModal extends Modal {
 
     onOpen() {
         this.modalEl.addClass("compass-cards-modal");
+        this.modalEl.createDiv({ cls: "compass-title", text: "Compass Cards" });
         const bar = this.modalEl.createDiv({ cls: "compass-modes" });
         for (const [mode, label] of MODES) {
             const b = bar.createEl("button", { text: label });
