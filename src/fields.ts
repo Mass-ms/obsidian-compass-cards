@@ -8,20 +8,39 @@ export const INVERSE: Record<Direction, Direction> = { 北: "南", 南: "北", �
 // or mid-sentence in parentheses / brackets (`(北::[[X]])`, `[北:: [[X]]]`), whose value may contain [[links]].
 const FIELD_LINE = /^[ \t]*(?:[-*][ \t]+)?(北|南|西|東|対|類)::(.*)$/gm;
 const FIELD_INLINE = /[([](北|南|西|東|対|類)::((?:\[\[[^\]]*\]\]|[^\])\n])*)[)\]]/g;
+// 情報:: (source) uses the same forms but is kept apart from the directions, so refiling a direction never touches it.
+const INFO_LINE = /^[ \t]*(?:[-*][ \t]+)?(情報)::(.*)$/gm;
+const INFO_INLINE = /[([](情報)::((?:\[\[[^\]]*\]\]|[^\])\n])*)[)\]]/g;
+const ANY_INLINE = /[([](北|南|西|東|対|類|情報)::((?:\[\[[^\]]*\]\]|[^\])\n])*)[)\]]/g;
 const WIKILINK = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g;
+
+const CODE = /(`{3,}|~{3,})[\s\S]*?\1|`[^`\n]*`/g;
+
+/** Blank out code blocks and inline code (keeping line breaks), so field examples written as code aren't read. */
+const maskCode = (text: string) => text.replace(CODE, (m) => m.replace(/[^\n]/g, " "));
+
+/** Wikilink targets per field name, in the order they appear. */
+function parseFields(source: string, line: RegExp, inline: RegExp): Map<string, string[]> {
+    const text = maskCode(source);
+    const out = new Map<string, string[]>();
+    const matches = [...text.matchAll(line), ...text.matchAll(inline)].sort((a, b) => a.index! - b.index!);
+    for (const m of matches) {
+        // A whole-line field may itself contain an inline field; those links belong to the inline one.
+        const value = "([".includes(m[0][0]) ? m[2] : m[2].replace(ANY_INLINE, "");
+        const targets = [...value.matchAll(WIKILINK)].map((l) => l[1].trim());
+        out.set(m[1], [...(out.get(m[1]) ?? []), ...targets]);
+    }
+    return out;
+}
 
 /** Wikilink targets per direction, in the order they appear. */
 export function parseDirectionFields(text: string): Map<Direction, string[]> {
-    const out = new Map<Direction, string[]>();
-    const matches = [...text.matchAll(FIELD_LINE), ...text.matchAll(FIELD_INLINE)].sort((a, b) => a.index! - b.index!);
-    for (const m of matches) {
-        const dir = m[1] as Direction;
-        // A whole-line field may itself contain an inline field; those links belong to the inline one.
-        const value = "([".includes(m[0][0]) ? m[2] : m[2].replace(FIELD_INLINE, "");
-        const targets = [...value.matchAll(WIKILINK)].map((l) => l[1].trim());
-        out.set(dir, [...(out.get(dir) ?? []), ...targets]);
-    }
-    return out;
+    return parseFields(text, FIELD_LINE, FIELD_INLINE) as Map<Direction, string[]>;
+}
+
+/** Wikilink targets of `情報::` (source) fields, in the order they appear. */
+export function parseInfoLinks(text: string): string[] {
+    return parseFields(text, INFO_LINE, INFO_INLINE).get("情報") ?? [];
 }
 
 export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp)$/i;

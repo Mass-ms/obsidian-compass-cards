@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
+import { addLink, embedRefs, parseDirectionFields, parseInfoLinks, refileLink } from "./fields";
 
 const note = `本文 [[本文中のリンク]]
 ---
@@ -56,5 +56,15 @@ assert.equal(addLink("---\n北:: [[A]]\n", "対", "[[X]]"), "---\n北:: [[A]]\n�
 assert.equal(addLink("本文\n", "対", "[[X]]"), "本文\n\n---\n対:: [[X]]\n");
 assert.equal(addLink("本文\n\n---\n", "対", "[[X]]"), "本文\n\n---\n対:: [[X]]\n");
 assert.equal(addLink("---\ntags: a\n---\n", "対", "[[X]]"), "---\ntags: a\n---\n\n---\n対:: [[X]]\n");
+
+// 情報:: is read separately: its links don't leak into the directions, nor an inline direction's into it.
+const info = "本文(情報::[[記事A]])．\n---\n情報:: [[本B|別名]], https://x.test (北::[[親]])\n北:: [[親2]]\n";
+assert.deepEqual(parseInfoLinks(info), ["記事A", "本B"]);
+assert.deepEqual(parseDirectionFields(info).get("北"), ["親", "親2"]);
+assert.equal(parseDirectionFields(info).size, 1);
+
+// Fields written as code examples are not fields.
+const code = "例：`(北::[[A]])` と\n```\n北:: [[B]]\n```\n北:: [[本物]]\n";
+assert.deepEqual(parseDirectionFields(code).get("北"), ["本物"]);
 
 console.log("fields: ok");

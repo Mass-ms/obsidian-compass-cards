@@ -67,6 +67,7 @@
 .compass-link-contrast { color: #e03131; }
 .compass-link-similar { color: #6741d9; }
 .compass-link-plain { color: #868e96; stroke-dasharray: 5 4; }
+.compass-link-info { color: #0c8599; }
 .compass-link-tag { color: #f08c00; stroke-dasharray: 2 4; }
 
 .compass-sketch-card, .compass-sketch-center, .compass-sketch-group {

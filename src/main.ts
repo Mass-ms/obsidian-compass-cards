@@ -1,10 +1,10 @@
 import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
-import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
+import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, parseInfoLinks, refileLink } from "./fields";
 
-/** Direction groups plus "リンク" (plain links and backlinks that carry no direction field) and "タグ". */
-type Group = Direction | "リンク" | "タグ";
-const GROUPS: Group[] = [...DIRECTIONS, "リンク", "タグ"];
-const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar", リンク: "plain", タグ: "tag" };
+/** Direction groups plus "情報" (sources), "リンク" (plain links and backlinks that carry no field) and "タグ". */
+type Group = Direction | "情報" | "リンク" | "タグ";
+const GROUPS: Group[] = [...DIRECTIONS, "情報", "リンク", "タグ"];
+const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", 東: "east", 対: "contrast", 類: "similar", 情報: "info", リンク: "plain", タグ: "tag" };
 
 /**
  * What a card shows: a note, a tag such as "#life" whose compass lists the notes carrying it, or a link to a note
@@ -268,17 +268,20 @@ class CompassModal extends Modal implements HoverParent {
         const centerCard = await this.card(root.createDiv({ cls: "compass-area compass-center" }), this.center, true);
         const edges: Edge[] = [];
         for (const dir of GROUPS) {
+            if (dir === "リンク") continue;
             const area = AREA[dir];
-            const nodes = ring1.filter((n) => n.area === area);
+            // Sources and plain links share the bottom-left group (neither is a direction); sources come first.
+            const areas = dir === "情報" ? ["info", "plain"] : [area];
+            const nodes = ring1.filter((n) => areas.includes(n.area));
             if (!nodes.length) continue;
             const kids = nodes.flatMap((n) => children.get(n) ?? []);
-            const group = root.createDiv({ cls: `compass-area compass-${area}` });
+            const group = root.createDiv({ cls: `compass-area compass-${areas[areas.length - 1]}` });
             group.createDiv({ cls: "compass-label", text: kids.length ? `${dir} · ${nodes.length} + ${kids.length}` : `${dir} · ${nodes.length}` });
             const body = group.createDiv({ cls: "compass-area-body" });
             const hop1 = body.createDiv({ cls: "compass-cards" });
             for (const n of nodes) {
-                n.el = await this.card(hop1, n.node, false, area);
-                edges.push({ from: centerCard, to: n.el, area, shape: "compass" });
+                n.el = await this.card(hop1, n.node, false, n.area);
+                edges.push({ from: centerCard, to: n.el, area: n.area, shape: "compass" });
             }
             if (!kids.length) continue;
             // Side groups stack second-hop cards in columns of up to 10; top/bottom groups in rows of up to 8.
@@ -476,7 +479,7 @@ class CompassModal extends Modal implements HoverParent {
 
 /**
  * Notes related to `center` by direction, from its own fields and from fields in notes that link to it.
- * With `withLinks`, the "リンク" group holds the remaining linked notes (links and backlinks, markdown only);
+ * The "情報" group holds the note's own 情報:: links (sources). With `withLinks`, the "リンク" group holds the remaining linked notes (links and backlinks, markdown only);
  * with `withTags`, the "タグ" group holds the note's tags.
  */
 async function neighbours(app: App, center: TFile, withLinks = false, withTags = false): Promise<Map<Group, Node[]>> {
@@ -488,6 +491,7 @@ async function neighbours(app: App, center: TFile, withLinks = false, withTags =
     const resolve = (link: string, from: TFile) => app.metadataCache.getFirstLinkpathDest(getLinkpath(link), from.path);
 
     for (const [dir, links] of await fieldsOf(app, center)) links.forEach((l) => add(dir, resolve(l, center) ?? { unresolved: l }));
+    if (center.extension === "md") parseInfoLinks(await readText(app, center)).forEach((l) => add("情報", resolve(l, center) ?? { unresolved: l }));
 
     // resolvedLinks lags behind unsaved edits, so notes open in an editor are always checked as well.
     const sources = new Set(Object.entries(app.metadataCache.resolvedLinks).filter(([, t]) => t[center.path]).map(([p]) => p));
@@ -783,7 +787,7 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
             p = [x1, c.cy, mx, c.cy, mx, t.cy, x2, t.cy];
         } else {
             // Groups in the bottom row (south, plain links, tags) hang below the center; the rest sit above it.
-            const [y1, y2] = area === "south" || area === "plain" || area === "tag" ? [c.b, t.t] : [c.t, t.b];
+            const [y1, y2] = ["south", "info", "plain", "tag"].includes(area) ? [c.b, t.t] : [c.t, t.b];
             const my = (y1 + y2) / 2;
             p = [c.cx, y1, c.cx, my, t.cx, my, t.cx, y2];
         }
