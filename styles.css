@@ -193,6 +193,12 @@
     pointer-events: none;
 }
 
+/* Back / forward, under the view switcher. */
+.compass-modes.compass-nav { top: 40px; }
+.compass-nav button { padding: 2px 6px; }
+.compass-nav button:disabled { opacity: 0.4; cursor: default; }
+.compass-nav svg { width: 14px; height: 14px; }
+
 .compass-modes-sep { width: 1px; margin: 2px 4px; background-color: var(--background-modifier-border); }
 
 /* In two-hop mode a direction group holds its direct cards next to the center and second-hop cards further out. */

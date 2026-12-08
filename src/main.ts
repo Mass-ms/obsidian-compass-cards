@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, Component, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, Component, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
 /** Direction groups plus "リンク" (plain links and backlinks that carry no direction field) and "タグ". */
@@ -79,6 +79,11 @@ class CompassModal extends Modal implements HoverParent {
     private twoHop = lastTwoHop;
     private modeButtons = new Map<Mode, HTMLElement>();
     private twoHopButton: HTMLElement | null = null;
+    // Centers visited in this overlay, for the back / forward buttons.
+    private history: Node[] = [];
+    private historyIndex = 0;
+    private backButton: HTMLButtonElement | null = null;
+    private forwardButton: HTMLButtonElement | null = null;
     private showLinks = lastShowLinks;
     private linksButton: HTMLElement | null = null;
     private showUnresolved = lastShowUnresolved;
@@ -131,6 +136,14 @@ class CompassModal extends Modal implements HoverParent {
                 return false;
             });
         }
+        const nav = this.modalEl.createDiv({ cls: "compass-modes compass-nav" });
+        this.backButton = nav.createEl("button", { attr: { "aria-label": "戻る" } });
+        setIcon(this.backButton, "arrow-left");
+        this.backButton.onclick = () => this.step(-1);
+        this.forwardButton = nav.createEl("button", { attr: { "aria-label": "進む" } });
+        setIcon(this.forwardButton, "arrow-right");
+        this.forwardButton.onclick = () => this.step(1);
+        this.history = [this.center];
         this.enablePanZoom(this.contentEl);
         void this.render();
     }
@@ -180,6 +193,8 @@ class CompassModal extends Modal implements HoverParent {
 
     private async render() {
         this.modeButtons.forEach((b, m) => b.toggleClass("is-active", m === this.mode));
+        if (this.backButton) this.backButton.disabled = this.historyIndex === 0;
+        if (this.forwardButton) this.forwardButton.disabled = this.historyIndex >= this.history.length - 1;
         this.twoHopButton?.toggleClass("is-active", this.twoHop);
         this.linksButton?.toggleClass("is-active", this.showLinks);
         this.unresolvedButton?.toggleClass("is-active", this.showUnresolved);
@@ -367,8 +382,7 @@ class CompassModal extends Modal implements HoverParent {
         el.onclick = async () => {
             if (!isCenter) {
                 // Going to a link whose note doesn't exist yet creates it, like clicking that link in a note.
-                this.center = typeof node === "string" || file ? node : await this.createNote((node as Unresolved).unresolved, sourcePath);
-                void this.render();
+                this.go(typeof node === "string" || file ? node : await this.createNote((node as Unresolved).unresolved, sourcePath));
                 return;
             }
             if (typeof node === "string") this.searchTag(node);
@@ -395,6 +409,22 @@ class CompassModal extends Modal implements HoverParent {
     private createNote(linktext: string, sourcePath: string) {
         const fm = this.app.fileManager as unknown as { createNewMarkdownFileFromLinktext(linktext: string, sourcePath: string): Promise<TFile> };
         return fm.createNewMarkdownFileFromLinktext(linktext, sourcePath);
+    }
+
+    /** Make `node` the center, dropping any forward history like a browser does. */
+    private go(node: Node) {
+        this.history.splice(this.historyIndex + 1, Infinity, node);
+        this.historyIndex = this.history.length - 1;
+        this.center = node;
+        void this.render();
+    }
+
+    private step(delta: number) {
+        const i = this.historyIndex + delta;
+        if (i < 0 || i >= this.history.length) return;
+        this.historyIndex = i;
+        this.center = this.history[i];
+        void this.render();
     }
 
     /** Open the core search for a tag (clicking a tag in a note does the same). */
