@@ -3,7 +3,7 @@
   "name": "Compass Cards",
   "version": "0.1.0",
   "minAppVersion": "1.5.7",
-  "description": "Overlay that shows a note's 北/南/西/東/対/類 neighbours as cards.",
+  "description": "Shows the notes linked through direction fields (北/南/西/東/対/類), plain links and tags as hand-drawn cards in an overlay.",
   "author": "Mass-ms",
   "isDesktopOnly": false
 }

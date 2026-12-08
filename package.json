@@ -7,11 +7,11 @@
     "test": "esbuild src/fields.test.ts --bundle --platform=node --log-level=warning --outfile=.test/fields.test.cjs && node .test/fields.test.cjs"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "esbuild": "^0.24.0",
     "obsidian": "latest",
     "typescript": "^5.6.3"
   },
-  "dependencies": {
-    "@types/node": "^26.6.11"
-  }
+  "license": "MIT",
+  "description": "Obsidian plugin: notes linked by direction fields (北/南/西/東/対/類) as hand-drawn cards in an overlay"
 }
