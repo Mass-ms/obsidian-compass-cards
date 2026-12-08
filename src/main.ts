@@ -1,4 +1,4 @@
-import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, getAllTags, getLinkpath, parseFrontMatterAliases } from "obsidian";
+import { App, Editor, EditorPosition, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, MarkdownView, Menu, Modal, Plugin, TFile, Component, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, refileLink } from "./fields";
 
 /** Direction groups plus "リンク" (plain links and backlinks that carry no direction field) and "タグ". */
@@ -60,6 +60,7 @@ let lastMode: Mode = "compass";
 let lastTwoHop = false;
 let lastShowLinks = true;
 let lastShowUnresolved = true;
+let lastShowBases = true;
 
 /**
  * A link to draw: from a card to a related card; `area` is the relation of `to` as seen from `from`.
@@ -82,6 +83,8 @@ class CompassModal extends Modal implements HoverParent {
     private linksButton: HTMLElement | null = null;
     private showUnresolved = lastShowUnresolved;
     private unresolvedButton: HTMLElement | null = null;
+    private showBases = lastShowBases;
+    private basesButton: HTMLElement | null = null;
 
     constructor(app: App, private center: Node) {
         super(app);
@@ -113,6 +116,11 @@ class CompassModal extends Modal implements HoverParent {
         this.unresolvedButton = bar.createEl("button", { text: "未作成" });
         this.unresolvedButton.onclick = () => {
             this.showUnresolved = lastShowUnresolved = !this.showUnresolved;
+            void this.render();
+        };
+        this.basesButton = bar.createEl("button", { text: "ベース" });
+        this.basesButton.onclick = () => {
+            this.showBases = lastShowBases = !this.showBases;
             void this.render();
         };
         // App hotkeys don't reach an open modal, so bind the open command's own hotkeys here to close it (a toggle).
@@ -175,6 +183,7 @@ class CompassModal extends Modal implements HoverParent {
         this.twoHopButton?.toggleClass("is-active", this.twoHop);
         this.linksButton?.toggleClass("is-active", this.showLinks);
         this.unresolvedButton?.toggleClass("is-active", this.showUnresolved);
+        this.basesButton?.toggleClass("is-active", this.showBases);
         const { root, edges } = this.mode === "compass" ? await this.buildCompass() : await this.buildRadial();
         const links = root.createSvg("svg", { cls: "compass-links" });
         const outlines = root.createSvg("svg", { cls: "compass-outlines" });
@@ -215,7 +224,11 @@ class CompassModal extends Modal implements HoverParent {
             const out: RingNode[] = [];
             let n: Map<Group, Node[]>;
             // Plain links and tags only around the center: expanding them for every neighbour would swamp the two-hop view.
-            if (node instanceof TFile) n = await neighbours(this.app, node, !parent && this.showLinks, !parent);
+            if (node instanceof TFile) {
+                n = await neighbours(this.app, node, !parent && this.showLinks, !parent);
+                // What the center's embedded bases list goes south; notes already placed elsewhere keep their place.
+                if (!parent && this.showBases) n.get("南")!.push(...(await baseEntries(this.app, node)));
+            }
             else if (typeof node === "string" && !parent) n = tagNeighbours(this.app, node);
             else return out; // a missing note has nothing to read; tags aren't expanded in the second hop
             for (const dir of GROUPS) {
@@ -489,6 +502,37 @@ function tagNeighbours(app: App, tag: string): Map<Group, Node[]> {
     notes.sort((a, b) => b.stat.mtime - a.stat.mtime);
     const parent = tag.includes("/") ? [tag.slice(0, tag.lastIndexOf("/"))] : [];
     return new Map<Group, Node[]>([["北", parent], ["南", notes.slice(0, TAG_NOTE_LIMIT)]]);
+}
+
+type BaseEmbed = Component & { loadFile?(): Promise<void>; controller?: { view?: { data?: { data?: { file: TFile }[] } } } };
+type BaseEmbedFactory = (ctx: { app: App; containerEl: HTMLElement; sourcePath: string; linktext: string; depth: number }, file: TFile, subpath: string) => BaseEmbed;
+
+/**
+ * Files listed by the bases a note embeds (`![[X.base#View]]`), evaluated with that note as `this`.
+ * There is no public query API, so each embed is rendered off-screen and its view's results (BasesView.data) are read.
+ */
+async function baseEntries(app: App, note: TFile): Promise<TFile[]> {
+    // shortcut: ```base code blocks are not read, only embeds of .base files; add them if notes start using inline bases as hubs.
+    const factory = (app as unknown as { embedRegistry?: { embedByExtension?: Record<string, BaseEmbedFactory> } }).embedRegistry?.embedByExtension?.base;
+    const files: TFile[] = [];
+    for (const embed of app.metadataCache.getFileCache(note)?.embeds ?? []) {
+        const { path, subpath } = parseLinktext(embed.link);
+        const base = app.metadataCache.getFirstLinkpathDest(path, note.path);
+        if (!factory || base?.extension !== "base") continue;
+        const containerEl = document.body.createDiv({ attr: { style: "position:fixed;left:-10000px;top:0;width:800px;height:600px" } });
+        const view = factory({ app, containerEl, sourcePath: note.path, linktext: embed.link, depth: 0 }, base, subpath);
+        try {
+            view.load();
+            await view.loadFile?.();
+            // The query runs asynchronously after loading; give it up to 3 s.
+            for (let i = 0; i < 150 && !view.controller?.view?.data?.data; i++) await sleep(20);
+            files.push(...(view.controller?.view?.data?.data ?? []).map((e) => e.file));
+        } finally {
+            view.unload();
+            containerEl.remove();
+        }
+    }
+    return files;
 }
 
 /** Live text of notes open in an editor, keyed by path. */
