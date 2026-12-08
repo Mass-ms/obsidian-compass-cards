@@ -5,6 +5,8 @@
     height: 80vh;
     background-color: rgba(20, 20, 28, 0.8);
     padding: 12px;
+    /* Excalidraw's hand-drawn fonts (loaded by the Excalidraw plugin); Xiaolai covers Japanese. */
+    --compass-font: "Excalifont", "Virgil", "Xiaolai", var(--font-interface);
 }
 
 .compass-cards-modal .modal-content {
@@ -30,39 +32,53 @@
     min-height: 100%;
     padding: 24px;
     transform-origin: 0 0;
+    font-family: var(--compass-font);
 }
 
-.compass-links {
+/* Links sit behind the cards, sketch outlines on top of them. */
+.compass-links, .compass-outlines {
     position: absolute;
     inset: 0;
     pointer-events: none;
     overflow: visible;
 }
+.compass-outlines { z-index: 2; }
+
+/* Strokes use Excalidraw's light palette; dark mode inverts them the way Excalidraw renders its canvas. */
+.theme-dark .compass-links, .theme-dark .compass-outlines { filter: invert(93%) hue-rotate(180deg); }
 
 .compass-link {
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.5;
-    opacity: 0.8;
+    stroke-width: 1.3;
+    stroke-linecap: round;
 }
 .compass-arrow {
-    fill: currentColor;
-    stroke: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
-.compass-link-north, .compass-link-south { color: var(--color-green); }
-.compass-link-west, .compass-link-east { color: var(--color-blue); }
-.compass-link-contrast { color: var(--color-red); }
-.compass-link-similar { color: var(--color-purple); }
+.compass-link-north, .compass-link-south { color: #2f9e44; }
+.compass-link-west, .compass-link-east { color: #1971c2; }
+.compass-link-contrast { color: #e03131; }
+.compass-link-similar { color: #6741d9; }
+
+.compass-sketch-card, .compass-sketch-center, .compass-sketch-group {
+    fill: none;
+    stroke-linecap: round;
+}
+.compass-sketch-card { stroke: #1e1e1e; stroke-width: 1; }
+.compass-sketch-center { stroke: #6965db; stroke-width: 1.6; }
+.compass-sketch-group { stroke: #868e96; stroke-width: 1; stroke-dasharray: 8 6; }
 
 .compass-area {
     position: relative;
     z-index: 1;
-    padding: 8px;
-    border: 1px dashed var(--background-modifier-border);
-    border-radius: var(--radius-m);
-    background-color: rgba(255, 255, 255, 0.03);
+    padding: 10px;
 }
-.compass-center { grid-area: center; border: none; background: none; }
+.compass-center { grid-area: center; }
 .compass-north { grid-area: north; }
 .compass-south { grid-area: south; }
 .compass-west { grid-area: west; }
@@ -72,8 +88,7 @@
 
 .compass-label {
     margin-bottom: 6px;
-    font-size: var(--font-ui-smaller);
-    font-weight: 600;
+    font-size: var(--font-ui-small);
     color: var(--text-muted);
     text-align: center;
 }
@@ -82,7 +97,7 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 10px;
+    gap: 14px;
     max-width: 480px;
 }
 .compass-west .compass-cards, .compass-east .compass-cards { flex-direction: column; flex-wrap: nowrap; }
@@ -90,23 +105,21 @@
 .compass-card {
     width: 140px;
     padding: 8px;
-    border-radius: var(--radius-s);
     background-color: var(--background-primary);
-    box-shadow: var(--shadow-s);
     cursor: pointer;
 }
-.compass-card:hover { outline: 1px solid var(--interactive-accent); }
-.compass-card.is-center { width: 200px; outline: 2px solid var(--interactive-accent); }
+.compass-card:hover { background-color: var(--background-modifier-hover); }
+.compass-card.is-center { width: 200px; }
 
 .compass-card-title {
-    font-size: var(--font-ui-smaller);
-    font-weight: 600;
+    font-size: var(--font-ui-small);
     line-height: 1.3;
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
+.compass-card.is-center .compass-card-title { font-size: var(--font-ui-medium); }
 
 .compass-card img {
     display: block;
@@ -114,5 +127,4 @@
     max-height: 90px;
     margin-top: 6px;
     object-fit: cover;
-    border-radius: 2px;
 }
