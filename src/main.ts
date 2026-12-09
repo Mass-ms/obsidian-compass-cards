@@ -121,6 +121,7 @@ const VIEW_TYPE = "compass-cards";
 /** The board in a sidebar tab; its center follows the note opened in the workspace. */
 class CompassView extends ItemView {
     private board: CompassBoard | null = null;
+    private followed = ""; // path of the main-area note the board last followed
 
     getViewType() {
         return VIEW_TYPE;
@@ -136,15 +137,24 @@ class CompassView extends ItemView {
 
     async onOpen() {
         this.contentEl.addClass("compass-cards-view");
-        this.registerEvent(this.app.workspace.on("file-open", (file) => {
-            // Follow notes opened in the main area only: a page preview (Hover Editor) opens the hovered note in a
-            // leaf of its own, and re-centering on it would redraw the board and close the preview. Those leaves
-            // report the main area as their root, so check where the leaf's view actually sits.
-            const leaf = this.app.workspace.activeLeaf;
-            if (file && leaf?.getRoot() === this.app.workspace.rootSplit && !leaf.view.containerEl.closest(".popover")) this.show(file);
-        }));
-        const file = this.app.workspace.getActiveFile();
-        if (file) this.show(file);
+        // Follow the note in the main area. The Calendar sidebar opens a daily note there while the calendar stays
+        // active, which fires no file-open, so layout changes are checked too. A page preview (Hover Editor) opens
+        // the hovered note in a leaf of its own that reports the main area as its root; re-centering on it would
+        // redraw the board and close the preview, so check where the leaf's view actually sits.
+        const follow = () => {
+            const ws = this.app.workspace;
+            const inPopover = (leaf: WorkspaceLeaf) => !!leaf.view.containerEl.closest(".popover");
+            if (ws.activeLeaf && inPopover(ws.activeLeaf)) return;
+            const leaf = ws.getMostRecentLeaf(ws.rootSplit);
+            const file = leaf && !inPopover(leaf) ? (leaf.view as { file?: TFile | null }).file : null;
+            // Only a newly opened note re-centers, so a center picked on the board stays through unrelated layout changes.
+            if (!file || file.path === this.followed) return;
+            this.followed = file.path;
+            this.show(file);
+        };
+        this.registerEvent(this.app.workspace.on("file-open", follow));
+        this.registerEvent(this.app.workspace.on("layout-change", follow));
+        follow();
     }
 
     async onClose() {
