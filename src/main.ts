@@ -179,6 +179,7 @@ class CompassBoard implements HoverParent {
     private canvasObserver: ResizeObserver | null = null;
     // Redraw after a save that could change what is shown (see affects).
     private changedRef: EventRef | null = null;
+    private renameRef: EventRef | null = null;
     private refreshTimer = 0;
     private shown = new Set<string>();
     private resizeObserver: ResizeObserver | null = null;
@@ -253,11 +254,17 @@ class CompassBoard implements HoverParent {
         // A sidebar can be resized, or hidden (zero size) when the cards are laid out; fit again when it changes.
         this.canvasObserver = new ResizeObserver(() => this.fit());
         this.canvasObserver.observe(this.canvasEl);
-        this.changedRef = this.app.metadataCache.on("changed", (file, _data, cache) => {
-            if (!this.affects(file, cache)) return;
-            // One save can re-index several notes (e.g. a relation set on both sides); redraw once, keeping the pan/zoom.
+        // One save can re-index several notes (e.g. a relation set on both sides); redraw once, keeping the pan/zoom.
+        const refresh = () => {
             window.clearTimeout(this.refreshTimer);
             this.refreshTimer = window.setTimeout(() => void this.render(true), 300);
+        };
+        this.changedRef = this.app.metadataCache.on("changed", (file, _data, cache) => {
+            if (this.affects(file, cache)) refresh();
+        });
+        // A rename re-indexes no note by itself (only notes whose links get rewritten), so watch it directly.
+        this.renameRef = this.app.vault.on("rename", (file, oldPath) => {
+            if (this.shown.has(oldPath) || file === this.center) refresh();
         });
         void this.render();
     }
@@ -266,6 +273,7 @@ class CompassBoard implements HoverParent {
         this.resizeObserver?.disconnect();
         this.canvasObserver?.disconnect();
         if (this.changedRef) this.app.metadataCache.offref(this.changedRef);
+        if (this.renameRef) this.app.vault.offref(this.renameRef);
         window.clearTimeout(this.refreshTimer);
     }
 
