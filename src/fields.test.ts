@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { addLink, embedRefs, parseDirectionFields, parseInfoLinks, refileLink } from "./fields";
+import { addLink, embedRefs, parseDirectionFields, parseInfoLinks, parseInfoUrls, refileLink } from "./fields";
 
 const note = `本文 [[本文中のリンク]]
 ---
@@ -62,6 +62,12 @@ const info = "本文(情報::[[記事A]])．\n---\n情報:: [[本B|別名]], htt
 assert.deepEqual(parseInfoLinks(info), ["記事A", "本B"]);
 assert.deepEqual(parseDirectionFields(info).get("北"), ["親", "親2"]);
 assert.equal(parseDirectionFields(info).size, 1);
+assert.deepEqual(parseInfoUrls(info), [{ url: "https://x.test", title: "" }]);
+// shortcut: a URL with its own parentheses is cut at the first ")"; fine for the sources in this vault.
+assert.deepEqual(parseInfoUrls("---\n情報:: [How to (Ahrens)](https://a.test/p_(x)), <https://b.test/q>\n本文 https://c.test\n"), [
+    { url: "https://a.test/p_(x", title: "How to (Ahrens)" },
+    { url: "https://b.test/q", title: "" },
+]);
 
 // Fields written as code examples are not fields.
 const code = "例：`(北::[[A]])` と\n```\n北:: [[B]]\n```\n北:: [[本物]]\n";

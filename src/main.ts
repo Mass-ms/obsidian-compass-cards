@@ -1,5 +1,5 @@
-import { App, CachedMetadata, Editor, EditorPosition, EventRef, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
-import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, addLink, embedRefs, parseDirectionFields, parseInfoLinks, refileLink } from "./fields";
+import { App, CachedMetadata, requestUrl, Editor, EditorPosition, EventRef, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
+import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, WebLink, addLink, embedRefs, parseDirectionFields, parseInfoLinks, parseInfoUrls, refileLink } from "./fields";
 import { registerInlineFieldRendering } from "./inline-fields";
 
 /** Direction groups plus "情報" (sources), "リンク" (plain links and backlinks that carry no field) and "タグ". */
@@ -12,8 +12,9 @@ const AREA: Record<Group, string> = { 北: "north", 南: "south", 西: "west", �
  * that doesn't exist yet (created when it is opened or given a relation).
  */
 type Unresolved = { unresolved: string };
-type Node = TFile | string | Unresolved;
-const nodeKey = (n: Node) => (typeof n === "string" ? `tag:${n.toLowerCase()}` : n instanceof TFile ? n.path : `unresolved:${n.unresolved.toLowerCase()}`);
+type Node = TFile | string | Unresolved | WebLink;
+const isWeb = (n: Node): n is WebLink => typeof n === "object" && "url" in n;
+const nodeKey = (n: Node) => (typeof n === "string" ? `tag:${n.toLowerCase()}` : n instanceof TFile ? n.path : isWeb(n) ? `url:${n.url}` : `unresolved:${n.unresolved.toLowerCase()}`);
 // shortcut: a tag's compass shows only its 100 most recently modified notes; raise if that hides too much.
 const TAG_NOTE_LIMIT = 100;
 
@@ -78,6 +79,7 @@ let lastTwoHop = false;
 let lastShowLinks = true;
 let lastShowUnresolved = true;
 let lastShowBases = true;
+let lastShowUrls = true;
 
 /**
  * A link to draw: from a card to a related card; `area` is the relation of `to` as seen from `from`.
@@ -188,6 +190,8 @@ class CompassBoard implements HoverParent {
     private unresolvedButton: HTMLElement | null = null;
     private showBases = lastShowBases;
     private basesButton: HTMLElement | null = null;
+    private showUrls = lastShowUrls;
+    private urlsButton: HTMLElement | null = null;
 
     constructor(private app: App, private center: Node, private hostEl: HTMLElement, private canvasEl: HTMLElement, private close: () => void) {}
 
@@ -220,6 +224,11 @@ class CompassBoard implements HoverParent {
         this.basesButton = bar.createEl("button", { text: "ベース" });
         this.basesButton.onclick = () => {
             this.showBases = lastShowBases = !this.showBases;
+            void this.render();
+        };
+        this.urlsButton = bar.createEl("button", { text: "URL" });
+        this.urlsButton.onclick = () => {
+            this.showUrls = lastShowUrls = !this.showUrls;
             void this.render();
         };
         const nav = this.hostEl.createDiv({ cls: "compass-modes compass-nav" });
@@ -321,6 +330,7 @@ class CompassBoard implements HoverParent {
         this.linksButton?.toggleClass("is-active", this.showLinks);
         this.unresolvedButton?.toggleClass("is-active", this.showUnresolved);
         this.basesButton?.toggleClass("is-active", this.showBases);
+        this.urlsButton?.toggleClass("is-active", this.showUrls);
         const { root, edges } = this.mode === "compass" ? await this.buildCompass() : await this.buildRadial();
         const links = root.createSvg("svg", { cls: "compass-links" });
         const outlines = root.createSvg("svg", { cls: "compass-outlines" });
@@ -358,7 +368,7 @@ class CompassBoard implements HoverParent {
             let n: Map<Group, Node[]>;
             // Plain links and tags only around the center: expanding them for every neighbour would swamp the two-hop view.
             if (node instanceof TFile) {
-                n = await neighbours(this.app, node, !parent && this.showLinks, !parent);
+                n = await neighbours(this.app, node, !parent && this.showLinks, !parent, !parent && this.showUrls);
                 // What the center's embedded bases list goes south; notes already placed elsewhere keep their place.
                 if (!parent && this.showBases) n.get("南")!.push(...(await baseEntries(this.app, node)));
             }
@@ -366,7 +376,7 @@ class CompassBoard implements HoverParent {
             else return out; // a missing note has nothing to read; tags aren't expanded in the second hop
             for (const dir of GROUPS) {
                 for (const f of n.get(dir) ?? []) {
-                    if (seen.has(nodeKey(f)) || (!this.showUnresolved && typeof f !== "string" && !(f instanceof TFile))) continue;
+                    if (seen.has(nodeKey(f)) || (!this.showUnresolved && typeof f === "object" && "unresolved" in f)) continue;
                     seen.add(nodeKey(f));
                     out.push({ node: f, area: AREA[dir], parent });
                 }
@@ -483,11 +493,11 @@ class CompassBoard implements HoverParent {
 
     private async card(parent: HTMLElement, node: Node, isCenter: boolean, area = "center", thumbnail = true) {
         const file = node instanceof TFile ? node : undefined;
-        const kind = typeof node === "string" ? " is-tag" : file ? "" : " is-unresolved";
+        const kind = typeof node === "string" ? " is-tag" : file ? "" : isWeb(node) ? " is-url" : " is-unresolved";
         this.shown.add(nodeKey(node));
         const el = parent.createDiv({ cls: `compass-card${isCenter ? " is-center" : ""}${kind}`, attr: { "data-area": area, "data-path": nodeKey(node) } });
         // lang=ja lets word-break: auto-phrase wrap Japanese titles at phrase boundaries instead of mid-word.
-        const title = el.createDiv({ cls: "compass-card-title", attr: { lang: "ja" }, text: typeof node === "string" ? node : (file?.basename ?? (node as Unresolved).unresolved) });
+        const title = el.createDiv({ cls: "compass-card-title", attr: { lang: "ja" }, text: typeof node === "string" ? node : isWeb(node) ? node.title || new URL(node.url).hostname : (file?.basename ?? (node as Unresolved).unresolved) });
         // Aliases follow the name as "Name / alias / alias"; each alias wraps to the next line as a whole.
         for (const alias of file ? (parseFrontMatterAliases(this.app.metadataCache.getFileCache(file)?.frontmatter) ?? []) : []) {
             title.createSpan({ cls: "compass-card-alias-sep", text: " / " });
@@ -498,6 +508,16 @@ class CompassBoard implements HoverParent {
             void imageSrc(this.app, file).then((src) => {
                 if (src) el.createEl("img", { attr: { src, loading: "lazy" } });
             });
+        }
+        if (isWeb(node)) {
+            el.setAttr("title", node.url);
+            // A web page card shows the page's og:image, and its og:title when the field gave no title.
+            void pagePreview(node.url).then((p) => {
+                if (!node.title && p.title) title.setText(p.title);
+                if (thumbnail && p.image) el.createEl("img", { attr: { src: p.image, loading: "lazy", referrerpolicy: "no-referrer" } });
+            });
+            el.onclick = () => window.open(node.url);
+            return el;
         }
         const center = this.center;
         const sourcePath = center instanceof TFile ? center.path : "";
@@ -602,7 +622,7 @@ class CompassBoard implements HoverParent {
  * The "情報" group holds the note's own 情報:: links (sources). With `withLinks`, the "リンク" group holds the remaining linked notes (links and backlinks, markdown only);
  * with `withTags`, the "タグ" group holds the note's tags.
  */
-async function neighbours(app: App, center: TFile, withLinks = false, withTags = false): Promise<Map<Group, Node[]>> {
+async function neighbours(app: App, center: TFile, withLinks = false, withTags = false, withUrls = false): Promise<Map<Group, Node[]>> {
     const result = new Map<Group, Node[]>(GROUPS.map((d) => [d, []]));
     const add = (dir: Group, n: Node | null) => {
         const list = result.get(dir)!;
@@ -611,7 +631,11 @@ async function neighbours(app: App, center: TFile, withLinks = false, withTags =
     const resolve = (link: string, from: TFile) => app.metadataCache.getFirstLinkpathDest(getLinkpath(link), from.path);
 
     for (const [dir, links] of await fieldsOf(app, center)) links.forEach((l) => add(dir, resolve(l, center) ?? { unresolved: l }));
-    if (center.extension === "md") parseInfoLinks(await readText(app, center)).forEach((l) => add("情報", resolve(l, center) ?? { unresolved: l }));
+    if (center.extension === "md") {
+        const text = await readText(app, center);
+        parseInfoLinks(text).forEach((l) => add("情報", resolve(l, center) ?? { unresolved: l }));
+        if (withUrls) parseInfoUrls(text).forEach((u) => add("情報", u));
+    }
 
     // resolvedLinks lags behind unsaved edits, so notes open in an editor are always checked as well.
     const sources = new Set(Object.entries(app.metadataCache.resolvedLinks).filter(([, t]) => t[center.path]).map(([p]) => p));
@@ -642,6 +666,23 @@ async function neighbours(app: App, center: TFile, withLinks = false, withTags =
     }
     if (withTags) result.set("タグ", [...new Set(getAllTags(app.metadataCache.getFileCache(center) ?? {}) ?? [])]);
     return result;
+}
+
+const previews = new Map<string, Promise<{ title?: string; image?: string }>>();
+
+/** A web page's og:title and og:image (or twitter:image), fetched once per session; failures give nothing. */
+function pagePreview(url: string) {
+    let p = previews.get(url);
+    if (!p) {
+        p = requestUrl({ url, throw: false }).then((r) => {
+            const doc = new DOMParser().parseFromString(r.text, "text/html");
+            const meta = (sel: string) => doc.querySelector(sel)?.getAttribute("content")?.trim() || undefined;
+            const image = meta('meta[property="og:image"]') ?? meta('meta[name="twitter:image"]');
+            return { title: meta('meta[property="og:title"]') ?? (doc.title.trim() || undefined), image: image && new URL(image, url).href };
+        }, () => ({}));
+        previews.set(url, p);
+    }
+    return p;
 }
 
 /**
@@ -881,7 +922,7 @@ function drawSketch(links: SVGSVGElement, outlines: SVGSVGElement, root: HTMLEle
         outlines.createSvg("path", { cls: "compass-sketch-group", attr: { d: roughRect(rng(hash(el.className)), box(el), 1) } });
     });
     cards.forEach((el) => {
-        const cls = [el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card", ...["is-unresolved", "is-tag"].filter((c) => el.hasClass(c))];
+        const cls = [el.hasClass("is-center") ? "compass-sketch-center" : "compass-sketch-card", ...["is-unresolved", "is-tag", "is-url"].filter((c) => el.hasClass(c))];
         const j = rng(hash(el.dataset.path ?? ""));
         if (el.dataset.rot === undefined) {
             outlines.createSvg("path", { cls, attr: { d: roughRect(j, box(el), 2) } });

@@ -265,6 +265,7 @@
 /* Links to notes that don't exist yet: dashed, dimmed outline and muted title. */
 .compass-sketch-card.is-unresolved { stroke-dasharray: 6 5; opacity: 0.7; }
 .compass-card.is-unresolved .compass-card-title { color: var(--text-muted); }
+.compass-card.is-url .compass-card-title { color: var(--text-accent); }
 
 /* ::: suggestions */
 .compass-suggest-name { font-weight: 600; }
