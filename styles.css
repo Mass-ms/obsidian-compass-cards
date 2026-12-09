@@ -119,7 +119,16 @@
     gap: 14px;
     max-width: 480px;
 }
-.compass-west .compass-cards, .compass-east .compass-cards { flex-direction: column; flex-wrap: nowrap; }
+.compass-west .compass-cards, .compass-east .compass-cards {
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(var(--rows, 1), auto);
+    align-items: center;
+    max-width: none;
+}
+/* West columns fill from the center outward too: lay the grid out right to left, the cards themselves left to right. */
+.compass-west .compass-cards { direction: rtl; }
+.compass-west .compass-card { direction: ltr; }
 
 .compass-card {
     width: 140px;

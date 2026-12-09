@@ -417,6 +417,8 @@ class CompassBoard implements HoverParent {
             group.createDiv({ cls: "compass-label", text: kids.length ? `${dir} · ${nodes.length} + ${kids.length}` : `${dir} · ${nodes.length}` });
             const body = group.createDiv({ cls: "compass-area-body" });
             const hop1 = body.createDiv({ cls: "compass-cards" });
+            // Side groups wrap into columns of up to 5 cards (balanced), growing away from the center.
+            if (area === "west" || area === "east") hop1.style.setProperty("--rows", String(Math.ceil(nodes.length / Math.ceil(nodes.length / 5))));
             for (const n of nodes) {
                 n.el = await this.card(hop1, n.node, false, n.area);
                 edges.push({ from: centerCard, to: n.el, area: n.area, shape: "compass" });
