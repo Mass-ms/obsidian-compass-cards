@@ -412,13 +412,18 @@ class CompassBoard implements HoverParent {
             const areas = dir === "情報" ? ["info", "plain"] : [area];
             const nodes = ring1.filter((n) => areas.includes(n.area));
             if (!nodes.length) continue;
+            // Cards with a thumbnail first, text-only ones after, so the small cards pack together (stable within each area).
+            const thumbed = new Set<RingNode>();
+            for (const n of nodes) if (n.node instanceof TFile && (await thumbnailOf(this.app, n.node))) thumbed.add(n);
+            const rank = (n: RingNode) => areas.indexOf(n.area) * 2 + (thumbed.has(n) ? 0 : 1);
+            nodes.sort((a, b) => rank(a) - rank(b));
             const kids = nodes.flatMap((n) => children.get(n) ?? []);
             const group = root.createDiv({ cls: `compass-area compass-${areas[areas.length - 1]}` });
             group.createDiv({ cls: "compass-label", text: kids.length ? `${dir} · ${nodes.length} + ${kids.length}` : `${dir} · ${nodes.length}` });
             const body = group.createDiv({ cls: "compass-area-body" });
             const hop1 = body.createDiv({ cls: "compass-cards" });
-            // Side groups wrap into columns of up to 5 cards (balanced), growing away from the center.
-            if (area === "west" || area === "east") hop1.style.setProperty("--rows", String(Math.ceil(nodes.length / Math.ceil(nodes.length / 5))));
+            // Side groups wrap into one column per 5 cards, filled from the center outward.
+            if (area === "west" || area === "east") hop1.style.setProperty("--cols", String(Math.ceil(nodes.length / 5)));
             for (const n of nodes) {
                 n.el = await this.card(hop1, n.node, false, n.area);
                 edges.push({ from: centerCard, to: n.el, area: n.area, shape: "compass" });
@@ -823,8 +828,14 @@ async function fieldsOf(app: App, file: TFile) {
 
 /** Thumbnail for a card: the note's own drawing if it is an Excalidraw file, else its first image or embedded drawing. */
 async function imageSrc(app: App, file: TFile): Promise<string | undefined> {
+    const t = await thumbnailOf(app, file);
+    return t instanceof TFile ? drawingSrc(t) : t;
+}
+
+/** Where a note's thumbnail comes from, without rendering anything: an image URL, or a drawing to render. */
+async function thumbnailOf(app: App, file: TFile): Promise<string | TFile | undefined> {
     if (file.extension !== "md") return undefined;
-    if (isDrawing(app, file)) return drawingSrc(file);
+    if (isDrawing(app, file)) return file;
     for (const ref of embedRefs(await readText(app, file))) {
         // shortcut: relative markdown image paths are not resolved; only http(s) URLs and wiki embeds.
         if (ref.kind === "url") {
@@ -834,7 +845,7 @@ async function imageSrc(app: App, file: TFile): Promise<string | undefined> {
         const target = app.metadataCache.getFirstLinkpathDest(ref.target, file.path);
         if (!target) continue;
         if (IMAGE_EXT.test(target.name)) return app.vault.getResourcePath(target);
-        if (target.extension === "md" && isDrawing(app, target)) return drawingSrc(target);
+        if (target.extension === "md" && isDrawing(app, target)) return target;
     }
     return undefined;
 }

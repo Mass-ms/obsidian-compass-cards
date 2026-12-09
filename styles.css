@@ -119,13 +119,15 @@
     gap: 14px;
     max-width: 480px;
 }
+/* Side groups are height-balanced columns, so short text-only cards stack without leaving row gaps. */
 .compass-west .compass-cards, .compass-east .compass-cards {
-    display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: repeat(var(--rows, 1), auto);
-    align-items: center;
+    display: block;
+    column-count: var(--cols, 1);
+    column-gap: 14px;
+    width: calc(var(--cols, 1) * 140px + (var(--cols, 1) - 1) * 14px);
     max-width: none;
 }
+.compass-west .compass-cards > .compass-card, .compass-east .compass-cards > .compass-card { break-inside: avoid; margin-bottom: 14px; }
 /* West columns fill from the center outward too: lay the grid out right to left, the cards themselves left to right. */
 .compass-west .compass-cards { direction: rtl; }
 .compass-west .compass-card { direction: ltr; }
