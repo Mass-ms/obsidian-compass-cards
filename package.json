@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "build": "tsc --noEmit --skipLibCheck && node esbuild.config.mjs",
+    "version": "node version-bump.mjs && git add manifest.json versions.json",
     "test": "esbuild src/fields.test.ts --bundle --platform=node --log-level=warning --outfile=.test/fields.test.cjs && node .test/fields.test.cjs"
   },
   "devDependencies": {
