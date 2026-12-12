@@ -313,3 +313,12 @@ body:has(.compass-cards-modal) .popover.hover-popover { z-index: calc(var(--laye
 .compass-inline-field-standalone-value {
   display: inline;
 }
+
+/* Off-screen host where embedded bases are rendered to read their results. */
+.compass-offscreen-base {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 800px;
+  height: 600px;
+}

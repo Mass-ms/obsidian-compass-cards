@@ -1,4 +1,4 @@
-import { App, CachedMetadata, requestUrl, Editor, EditorPosition, EventRef, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
+import { App, CachedMetadata, requestUrl, Editor, EditorPosition, EventRef, EditorSuggest, EditorSuggestContext, EditorSuggestTriggerInfo, Hotkey, HoverParent, HoverPopover, ItemView, MarkdownView, WorkspaceLeaf, Menu, Modal, Notice, Plugin, TFile, Component, MarkdownRenderer, setIcon, getAllTags, getLinkpath, parseFrontMatterAliases, parseLinktext } from "obsidian";
 import { DIRECTIONS, Direction, IMAGE_EXT, INVERSE, WebLink, addLink, embedRefs, parseDirectionFields, parseInfoLinks, parseInfoUrls, refileLink } from "./fields";
 import { registerInlineFieldRendering } from "./inline-fields";
 
@@ -607,11 +607,11 @@ class CompassBoard implements HoverParent {
         const menu = new Menu();
         for (const [name, hint] of FIELD_HINTS) {
             const d = DIRECTIONS.find((x) => x === name);
-            if (d) menu.addItem((i) => i.setTitle(`${d}:: ${hint}`).setChecked(d === current).onClick(() => void this.relate(center, file, d)));
+            if (d) menu.addItem((i) => i.setTitle(`${d}:: ${hint}`).setChecked(d === current).onClick(() => this.relate(center, file, d).catch(relateFailed)));
         }
         if (current) {
             menu.addSeparator();
-            menu.addItem((i) => i.setTitle("関係を外す").setIcon("unlink").onClick(() => void this.relate(center, file, null)));
+            menu.addItem((i) => i.setTitle("関係を外す").setIcon("unlink").onClick(() => this.relate(center, file, null).catch(relateFailed)));
         }
         menu.showAtPosition({ x: e.clientX, y: e.clientY });
     }
@@ -744,10 +744,16 @@ function findBaseResults(c: unknown, depth = 0): BaseResults | undefined {
  * Files listed by the bases in a note, evaluated with that note as `this`: embeds of .base files (`![[X.base#View]]`)
  * and ```base code blocks. There is no public query API, so each base is rendered off-screen and its view's results read.
  */
+/** A relation edit that fails halfway can leave the two notes disagreeing, so say so instead of failing silently. */
+function relateFailed(e: unknown) {
+    console.error(e);
+    new Notice(`Compass Cards: 関係の書き換えに失敗しました（${e instanceof Error ? e.message : e}）`);
+}
+
 async function baseEntries(app: App, note: TFile): Promise<TFile[]> {
     const files: TFile[] = [];
     const read = async (render: (el: HTMLElement, owner: Component) => Promise<void>) => {
-        const el = document.body.createDiv({ attr: { style: "position:fixed;left:-10000px;top:0;width:800px;height:600px" } });
+        const el = document.body.createDiv({ cls: "compass-offscreen-base" });
         const owner = new Component();
         owner.load();
         try {
